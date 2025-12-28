@@ -190,6 +190,7 @@ def register_user_handlers(
         selected_ai_service = _resolve_ai_service(user)
 
         if not limits_service.is_allowed(user.id, message.chat.type):
+            logging.warning("Limit reached user_id=%s chat_type=%s", user.id, message.chat.type)
             from utils.keyboards import build_subscribe_keyboard
             await message.reply(
                 limit_reached_text(),

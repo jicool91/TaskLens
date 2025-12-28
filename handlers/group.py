@@ -1,3 +1,5 @@
+import logging
+
 from aiogram.filters import Command
 from handlers.response import generate_and_send_reply
 from utils.messages import limit_reached_text, group_only_command_text, group_ask_placeholder_text
@@ -37,6 +39,7 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
             repo.add_or_update_user(user.id, user.username, user.first_name)
 
             if not limits_service.is_allowed(user.id, message.chat.type):
+                logging.warning("Limit reached user_id=%s chat_type=%s", user.id, message.chat.type)
                 from utils.keyboards import build_subscribe_keyboard
                 import config
                 await message.reply(
