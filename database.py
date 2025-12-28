@@ -6,12 +6,23 @@ from datetime import datetime, timedelta
 try:
     import psycopg2
     import psycopg2.extras
+    import psycopg2.pool
 except Exception:  # pragma: no cover
     psycopg2 = None
 
 DB_NAME = os.getenv("DB_PATH", "bot_database.db")
 DATABASE_URL = os.getenv("DATABASE_URL")
 USE_POSTGRES = bool(DATABASE_URL)
+PG_POOL_MIN = int(os.getenv("PG_POOL_MIN", "1"))
+PG_POOL_MAX = int(os.getenv("PG_POOL_MAX", "5"))
+_pg_pool = None
+
+
+def _get_pg_pool():
+    global _pg_pool
+    if _pg_pool is None:
+        _pg_pool = psycopg2.pool.SimpleConnectionPool(PG_POOL_MIN, PG_POOL_MAX, DATABASE_URL)
+    return _pg_pool
 
 
 def create_connection():
@@ -20,7 +31,10 @@ def create_connection():
             logging.error("psycopg2 is not installed but DATABASE_URL is set")
             return None
         try:
-            return psycopg2.connect(DATABASE_URL)
+            pool = _get_pg_pool()
+            conn = pool.getconn()
+            setattr(conn, "_from_pool", True)
+            return conn
         except Exception as e:
             logging.error(f"Error connecting to Postgres: {e}")
             return None
@@ -34,6 +48,21 @@ def create_connection():
     except sqlite3.Error as e:
         logging.error(f"Error connecting to database: {e}")
     return None
+
+
+def close_connection(conn) -> None:
+    if conn is None:
+        return
+    if USE_POSTGRES and getattr(conn, "_from_pool", False):
+        try:
+            _get_pg_pool().putconn(conn)
+            return
+        except Exception as e:
+            logging.warning(f"Error returning connection to pool: {e}")
+    try:
+        conn.close()
+    except Exception:
+        pass
 
 
 def _row_to_dict(row):
@@ -237,7 +266,7 @@ def setup_database():
     except Exception as e:
         logging.error(f"Error creating table: {e}")
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def update_token_usage(prompt_tokens: int, completion_tokens: int, cost: float):
@@ -279,7 +308,7 @@ def update_token_usage(prompt_tokens: int, completion_tokens: int, cost: float):
     except Exception as e:
         logging.error(f"Error updating token usage: {e}")
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def get_today_stats():
@@ -299,7 +328,7 @@ def get_today_stats():
     except Exception as e:
         logging.error(f"Error fetching today's stats: {e}")
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def get_total_users():
@@ -318,7 +347,7 @@ def get_total_users():
         logging.error(f"Error getting total users: {e}")
         return 0
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def get_active_users_today():
@@ -354,7 +383,7 @@ def get_active_users_today():
         logging.error(f"Error getting active users today: {e}")
         return 0
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def get_active_subscriptions_count():
@@ -374,7 +403,7 @@ def get_active_subscriptions_count():
         logging.error(f"Error getting active subscriptions count: {e}")
         return 0
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def get_new_users_today():
@@ -394,7 +423,7 @@ def get_new_users_today():
         logging.error(f"Error getting new users today: {e}")
         return 0
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def get_group_messages_count():
@@ -413,7 +442,7 @@ def get_group_messages_count():
         logging.error(f"Error getting group messages count: {e}")
         return 0
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def is_payment_processed(provider: str, payment_id: str) -> bool:
@@ -438,7 +467,7 @@ def is_payment_processed(provider: str, payment_id: str) -> bool:
         logging.error(f"Error checking processed payment {payment_id}: {e}")
         return False
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def mark_payment_processed(provider: str, payment_id: str):
@@ -463,7 +492,7 @@ def mark_payment_processed(provider: str, payment_id: str):
     except Exception as e:
         logging.error(f"Error recording processed payment {payment_id}: {e}")
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def upsert_payment_status(provider: str, payment_id: str, status: str, expires_at: datetime | None = None):
@@ -505,7 +534,7 @@ def upsert_payment_status(provider: str, payment_id: str, status: str, expires_a
     except Exception as e:
         logging.error(f"Error upserting payment status {provider}:{payment_id}: {e}")
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def get_payment_status(provider: str, payment_id: str) -> str | None:
@@ -549,7 +578,7 @@ def get_payment_status(provider: str, payment_id: str) -> str | None:
         logging.error(f"Error getting payment status {provider}:{payment_id}: {e}")
         return None
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def add_or_update_user(user_id: int, username: str, first_name: str):
@@ -588,7 +617,7 @@ def add_or_update_user(user_id: int, username: str, first_name: str):
     except Exception as e:
         logging.error(f"Error adding/updating user {user_id}: {e}")
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def get_user(user_id: int):
@@ -608,7 +637,7 @@ def get_user(user_id: int):
         logging.error(f"Error fetching user {user_id}: {e}")
         return None
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def get_user_dict(user_id: int):
@@ -635,7 +664,7 @@ def find_user_by_username(username: str):
         logging.error(f"Error fetching user by username {username}: {e}")
         return None
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def increment_request_count(user_id: int, scope: str = "private"):
@@ -709,7 +738,7 @@ def increment_request_count(user_id: int, scope: str = "private"):
     except Exception as e:
         logging.error(f"Error incrementing request count for user {user_id}: {e}")
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def update_user_subscription(user_id: int, status: str, duration_days: int = None):
@@ -743,7 +772,7 @@ def update_user_subscription(user_id: int, status: str, duration_days: int = Non
     except Exception as e:
         logging.error(f"Error updating subscription for user {user_id}: {e}")
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def apply_daily_bonus(user_id: int, bonus_requests: int) -> bool:
@@ -781,7 +810,7 @@ def apply_daily_bonus(user_id: int, bonus_requests: int) -> bool:
         logging.error(f"Error applying daily bonus for user {user_id}: {e}")
         return False
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def log_group_message(message_id: int, chat_id: int, user_id: int, username: str, message_text: str, timestamp: str):
@@ -813,7 +842,7 @@ def log_group_message(message_id: int, chat_id: int, user_id: int, username: str
     except Exception as e:
         logging.debug(f"Error logging group message: {e}")
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def get_contextual_messages(chat_id: int, message_id: int, limit: int = 5):
@@ -853,7 +882,7 @@ def get_contextual_messages(chat_id: int, message_id: int, limit: int = 5):
         logging.error(f"Error fetching contextual messages: {e}")
         return []
     finally:
-        conn.close()
+        close_connection(conn)
 
 
 def get_message_by_id(chat_id: int, message_id: int):
@@ -874,4 +903,4 @@ def get_message_by_id(chat_id: int, message_id: int):
         logging.error(f"Error fetching message {message_id}: {e}")
         return None
     finally:
-        conn.close()
+        close_connection(conn)
