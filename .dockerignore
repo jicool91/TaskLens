@@ -1,0 +1,7 @@
+__pycache__/
+venv/
+logs/
+bot_database.db
+*.jpg
+.git
+.env

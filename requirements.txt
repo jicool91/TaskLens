@@ -1,0 +1,5 @@
+aiogram==3.4.1
+python-dotenv==1.0.1
+google-generativeai==0.5.4
+aiocryptopay
+redis==5.0.8

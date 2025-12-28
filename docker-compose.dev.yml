@@ -1,0 +1,6 @@
+services:
+  bot:
+    volumes:
+      - .:/app
+      - bot_logs:/app/logs
+      - bot_db:/app/data
