@@ -80,6 +80,16 @@ async def generate_and_send_reply(
         if full_response_text:
             try:
                 usage = response_stream.usage_metadata
+                provider = None
+                if isinstance(usage, dict):
+                    provider = usage.get("_provider")
+                else:
+                    provider = getattr(usage, "_provider", None)
+                if not provider and hasattr(ai_service, "get_last_provider"):
+                    provider = ai_service.get_last_provider()
+                if not provider and hasattr(ai_service, "provider_name"):
+                    provider = ai_service.provider_name
+
                 prompt_tokens, completion_tokens, cost = ai_service.compute_usage(usage)
                 database.update_token_usage(prompt_tokens, completion_tokens, cost)
                 elapsed_ms = int((time.monotonic() - start_time) * 1000)
@@ -87,6 +97,7 @@ async def generate_and_send_reply(
                     "event": "ai_response_ok",
                     "context": context_label,
                     "command": command_label,
+                    "provider": provider or "unknown",
                     "model": ai_service.model_name,
                     "chat_id": reply_message.chat.id,
                     "user_id": user_id,

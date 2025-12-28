@@ -22,6 +22,10 @@ class AIService:
     def model_name(self) -> str:
         return self._model_name
 
+    @property
+    def provider_name(self) -> str:
+        return "gemini"
+
     def is_ready(self) -> bool:
         return self._model is not None
 
