@@ -13,7 +13,7 @@ from aiogram import Bot, Dispatcher, types
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
-from aiogram.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice
+from aiogram.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -26,6 +26,8 @@ from context_store import ContextStore
 from services.ai import AIService
 from services.context import ContextService
 from services.limits import LimitsService
+from services.payments import PaymentService
+from services.stats import StatsService
 
 def sanitize_html(text: str) -> str:
     """
@@ -124,6 +126,8 @@ bot = Bot(
 )
 dp = Dispatcher(storage=storage)
 cryptopay = AioCryptoPay(token=CRYPTO_PAY_TOKEN, network=Networks.MAIN_NET)
+payment_service = PaymentService(bot, cryptopay)
+stats_service = StatsService()
 
 
 # --- Gemini AI Configuration ---
@@ -513,18 +517,11 @@ async def create_stars_invoice(callback_query: types.CallbackQuery):
         await callback_query.answer("Invalid selection.", show_alert=True)
         return
 
-    payload = f"stars_{duration_days}_{callback_query.from_user.id}"
-    
-    prices = [LabeledPrice(label=f"Подписка на {duration_days} дней", amount=amount)]
-
     try:
-        link = await bot.create_invoice_link(
-            title="Премиум подписка",
-            description=f"Оплата подписки на {duration_days} дней за {amount} Telegram звезд.",
-            payload=payload,
-            provider_token="",  # No provider token for Stars
-            currency="XTR",
-            prices=prices
+        link = await payment_service.create_stars_invoice_link(
+            duration_days=duration_days,
+            amount=amount,
+            user_id=callback_query.from_user.id,
         )
 
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -556,11 +553,8 @@ async def successful_payment_handler(message: types.Message):
     if currency == "XTR":
         # It's a Stars payment
         try:
-            _, duration_days_str, user_id_str = payment_info.invoice_payload.split('_')
-            duration_days = int(duration_days_str)
-            user_id = int(user_id_str)
-
-            database.update_user_subscription(user_id, 'paid', duration_days)
+            duration_days, user_id = payment_service.parse_stars_payload(payment_info.invoice_payload)
+            payment_service.apply_subscription(user_id, duration_days)
             
             await bot.send_message(
                 chat_id=user_id,
@@ -584,10 +578,13 @@ async def process_subscription(callback_query: types.CallbackQuery):
     """Creates a payment invoice when a subscription plan is selected."""
     logging.info(f"Processing subscription callback: {callback_query.data}")
     _, duration, amount, currency = callback_query.data.split('_')
-    payload = f"{callback_query.from_user.id}:{duration}"
-    
     try:
-        invoice = await cryptopay.create_invoice(asset=currency, amount=float(amount), payload=payload, expires_in=900)
+        invoice = await payment_service.create_crypto_invoice(
+            duration_days=int(duration),
+            amount=amount,
+            currency=currency,
+            user_id=callback_query.from_user.id,
+        )
         
         payment_keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🔗 Оплатить", url=invoice.bot_invoice_url)],
@@ -611,12 +608,12 @@ async def process_check_payment(callback_query: types.CallbackQuery):
     """Checks if an invoice has been paid."""
     logging.info(f"Processing check_payment callback: {callback_query.data}")
     invoice_id = int(callback_query.data.split('_')[1])
-    invoice = await cryptopay.get_invoices(invoice_ids=invoice_id)
+    invoice = await payment_service.get_crypto_invoice(invoice_id)
     
     if invoice and invoice.status == 'paid':
         payload = invoice.payload
         user_id, duration_days = map(int, payload.split(':'))
-        database.update_user_subscription(user_id, 'paid', duration_days)
+        payment_service.apply_subscription(user_id, duration_days)
         await callback_query.message.edit_text(f"✅ Оплата прошла успешно! Вам выдана подписка на {duration_days} дней.")
         user_data = database.get_user(user_id)
         if user_data:
@@ -716,33 +713,19 @@ async def admin_grant_days_received(message: types.Message, state: FSMContext):
 async def admin_stats(message: types.Message):
     if message.from_user.id != ADMIN_ID: return
 
-    total_users = database.get_total_users()
-    active_today = database.get_active_users_today()
-    active_subscriptions = database.get_active_subscriptions_count()
-    new_users_today = database.get_new_users_today()
-    group_messages_total = database.get_group_messages_count()
-    
-    # Get token stats
-    today_stats = database.get_today_stats()
-    prompt_tokens_today = 0
-    completion_tokens_today = 0
-    cost_today = 0.0
-    if today_stats:
-        prompt_tokens_today = today_stats['prompt_tokens']
-        completion_tokens_today = today_stats['completion_tokens']
-        cost_today = today_stats['total_cost']
+    stats = stats_service.get_admin_stats()
 
     stats_message = (
         "📊 **Статистика бота**\n\n"
-        f"👥 Всего пользователей: **{total_users}**\n"
-        f"🌱 Новых сегодня: **{new_users_today}**\n"
-        f"🚶 Активных сегодня: **{active_today}**\n"
-        f"💎 Активных подписок: **{active_subscriptions}**\n\n"
-        f"💬 Сообщений в группах (всего): **{group_messages_total}**\n\n"
+        f"👥 Всего пользователей: **{stats['total_users']}**\n"
+        f"🌱 Новых сегодня: **{stats['new_users_today']}**\n"
+        f"🚶 Активных сегодня: **{stats['active_today']}**\n"
+        f"💎 Активных подписок: **{stats['active_subscriptions']}**\n\n"
+        f"💬 Сообщений в группах (всего): **{stats['group_messages_total']}**\n\n"
         "--- Расходы за сегодня ---\n"
-        f"📈 Входные токены: **{prompt_tokens_today:,}**\n"
-        f"📉 Выходные токены: **{completion_tokens_today:,}**\n"
-        f"💰 Примерная стоимость: **${cost_today:.4f}**"
+        f"📈 Входные токены: **{stats['prompt_tokens_today']:,}**\n"
+        f"📉 Выходные токены: **{stats['completion_tokens_today']:,}**\n"
+        f"💰 Примерная стоимость: **${stats['cost_today']:.4f}**"
     )
     await message.answer(stats_message, parse_mode="Markdown")
 
