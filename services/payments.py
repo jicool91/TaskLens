@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta
+
 from aiogram.types import LabeledPrice
 
 import database
@@ -34,15 +36,28 @@ class PaymentService:
 
     def mark_processed(self, provider: str, payment_id: str):
         database.mark_payment_processed(provider, payment_id)
+        database.upsert_payment_status(provider, payment_id, "paid", None)
+
+    def set_status(self, provider: str, payment_id: str, status: str, expires_at=None):
+        database.upsert_payment_status(provider, payment_id, status, expires_at)
+
+    def get_status(self, provider: str, payment_id: str):
+        return database.get_payment_status(provider, payment_id)
 
     async def create_crypto_invoice(self, duration_days: int, amount: str, currency: str, user_id: int):
         payload = f"{user_id}:{duration_days}"
-        return await self._cryptopay.create_invoice(
+        invoice = await self._cryptopay.create_invoice(
             asset=currency,
             amount=float(amount),
             payload=payload,
             expires_in=900,
         )
+        try:
+            expires_at = datetime.utcnow() + timedelta(seconds=900)
+            database.upsert_payment_status("cryptopay", str(invoice.invoice_id), "pending", expires_at)
+        except Exception:
+            pass
+        return invoice
 
     async def get_crypto_invoice(self, invoice_id: int):
         return await self._cryptopay.get_invoices(invoice_ids=invoice_id)

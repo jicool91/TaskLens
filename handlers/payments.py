@@ -191,6 +191,10 @@ def register_payment_handlers(dp, bot, payment_service, repo):
     async def process_check_payment(callback_query: types.CallbackQuery):
         logging.info(f"Processing check_payment callback: {callback_query.data}")
         invoice_id = int(callback_query.data.split("_")[1])
+        current_status = payment_service.get_status("cryptopay", str(invoice_id))
+        if current_status == "expired":
+            await callback_query.answer(payment_not_found_text(), show_alert=True)
+            return
         invoice = await payment_service.get_crypto_invoice(invoice_id)
 
         if invoice and invoice.status == "paid":
@@ -208,4 +212,6 @@ def register_payment_handlers(dp, bot, payment_service, repo):
             if user_data:
                 await bot.send_message(user_id, payment_status_updated_text(user_data['subscribed_until']))
         else:
+            if invoice and invoice.status:
+                payment_service.set_status("cryptopay", str(invoice_id), invoice.status)
             await callback_query.answer(payment_not_found_text(), show_alert=True)

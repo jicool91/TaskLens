@@ -124,6 +124,19 @@ def setup_database():
                     );
                     """
                 )
+                c.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS payment_statuses (
+                        provider TEXT,
+                        payment_id TEXT,
+                        status TEXT,
+                        created_at TIMESTAMP DEFAULT NOW(),
+                        updated_at TIMESTAMP DEFAULT NOW(),
+                        expires_at TIMESTAMP,
+                        PRIMARY KEY (provider, payment_id)
+                    );
+                    """
+                )
             conn.commit()
         else:
             c = conn.cursor()
@@ -202,6 +215,19 @@ def setup_database():
                     provider TEXT,
                     payment_id TEXT,
                     created_at TEXT DEFAULT (datetime('now', 'localtime')),
+                    PRIMARY KEY (provider, payment_id)
+                );
+                """
+            )
+            c.execute(
+                """
+                CREATE TABLE IF NOT EXISTS payment_statuses (
+                    provider TEXT,
+                    payment_id TEXT,
+                    status TEXT,
+                    created_at TEXT DEFAULT (datetime('now', 'localtime')),
+                    updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+                    expires_at TEXT,
                     PRIMARY KEY (provider, payment_id)
                 );
                 """
@@ -436,6 +462,92 @@ def mark_payment_processed(provider: str, payment_id: str):
             conn.commit()
     except Exception as e:
         logging.error(f"Error recording processed payment {payment_id}: {e}")
+    finally:
+        conn.close()
+
+
+def upsert_payment_status(provider: str, payment_id: str, status: str, expires_at: datetime | None = None):
+    conn = create_connection()
+    if not conn:
+        return
+    try:
+        now = datetime.now()
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    """
+                    INSERT INTO payment_statuses (provider, payment_id, status, created_at, updated_at, expires_at)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (provider, payment_id) DO UPDATE SET
+                        status = EXCLUDED.status,
+                        updated_at = EXCLUDED.updated_at,
+                        expires_at = EXCLUDED.expires_at
+                    """,
+                    (provider, payment_id, status, now, now, expires_at),
+                )
+            conn.commit()
+        else:
+            c = conn.cursor()
+            now_str = now.isoformat()
+            expires_str = expires_at.isoformat() if expires_at else None
+            c.execute(
+                """
+                INSERT INTO payment_statuses (provider, payment_id, status, created_at, updated_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(provider, payment_id) DO UPDATE SET
+                    status = excluded.status,
+                    updated_at = excluded.updated_at,
+                    expires_at = excluded.expires_at
+                """,
+                (provider, payment_id, status, now_str, now_str, expires_str),
+            )
+            conn.commit()
+    except Exception as e:
+        logging.error(f"Error upserting payment status {provider}:{payment_id}: {e}")
+    finally:
+        conn.close()
+
+
+def get_payment_status(provider: str, payment_id: str) -> str | None:
+    conn = create_connection()
+    if not conn:
+        return None
+    try:
+        now = datetime.now()
+        if USE_POSTGRES:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+                c.execute(
+                    "SELECT status, expires_at FROM payment_statuses WHERE provider = %s AND payment_id = %s",
+                    (provider, payment_id),
+                )
+                row = c.fetchone()
+                if not row:
+                    return None
+                status = row.get("status")
+                expires_at = row.get("expires_at")
+                if status == "pending" and expires_at and expires_at < now:
+                    upsert_payment_status(provider, payment_id, "expired", expires_at)
+                    return "expired"
+                return status
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+        c.execute(
+            "SELECT status, expires_at FROM payment_statuses WHERE provider = ? AND payment_id = ?",
+            (provider, payment_id),
+        )
+        row = c.fetchone()
+        if not row:
+            return None
+        status = row["status"]
+        expires_at_raw = row["expires_at"]
+        expires_at = datetime.fromisoformat(expires_at_raw) if expires_at_raw else None
+        if status == "pending" and expires_at and expires_at < now:
+            upsert_payment_status(provider, payment_id, "expired", expires_at)
+            return "expired"
+        return status
+    except Exception as e:
+        logging.error(f"Error getting payment status {provider}:{payment_id}: {e}")
+        return None
     finally:
         conn.close()
 
