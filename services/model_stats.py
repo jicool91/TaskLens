@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import time
+from datetime import datetime, timezone
 from typing import Dict, Iterable
 
 try:
@@ -30,6 +31,29 @@ class ModelStatsStore:
     def _key(self, model_name: str) -> str:
         return f"modelstats:{model_name}"
 
+    def _current_day(self) -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    def _reset_fields(self) -> dict:
+        return {
+            "success": 0,
+            "fail": 0,
+            "avg_latency_ms": 0,
+            "fail_streak": 0,
+            "last_success_ts": 0,
+            "last_fail_ts": 0,
+            "last_fail_status": 0,
+        }
+
+    async def _reset_model_stats(self, client, model: str, day: str) -> None:
+        key = self._key(model)
+        fields = self._reset_fields()
+        async with client.pipeline() as pipe:
+            pipe.hset(key, mapping={"day": day, **fields})
+            if self._ttl:
+                pipe.expire(key, self._ttl)
+            await pipe.execute()
+
     async def close(self) -> None:
         if self._redis is not None:
             try:
@@ -42,29 +66,49 @@ class ModelStatsStore:
         models = list(models)
         if not models:
             return {}
+        today = self._current_day()
 
         client = await self._get_redis()
         if client is None:
             async with self._lock:
-                return {m: dict(self._memory.get(m, {})) for m in models}
+                result = {}
+                for model in models:
+                    stats = dict(self._memory.get(model, {}))
+                    if stats.get("day") != today:
+                        stats = {"day": today, **self._reset_fields()}
+                        self._memory[model] = stats
+                    result[model] = dict(stats)
+                return result
 
         pipe = client.pipeline()
         for model in models:
             pipe.hgetall(self._key(model))
         results = await pipe.execute()
-        return {model: (results[idx] or {}) for idx, model in enumerate(models)}
+        mapped = {}
+        for idx, model in enumerate(models):
+            stats = results[idx] or {}
+            if stats.get("day") != today:
+                await self._reset_model_stats(client, model, today)
+                mapped[model] = {}
+            else:
+                mapped[model] = stats
+        return mapped
 
     async def record_success(self, model: str, latency_ms: int) -> None:
         now = int(time.time())
+        today = self._current_day()
         client = await self._get_redis()
         if client is None:
             async with self._lock:
                 stats = self._memory.get(model, {})
+                if stats.get("day") != today:
+                    stats = {"day": today, **self._reset_fields()}
                 success = int(stats.get("success", 0)) + 1
                 fail = int(stats.get("fail", 0))
                 avg_latency = float(stats.get("avg_latency_ms", 0) or 0)
                 avg_latency = (avg_latency * 0.8) + (latency_ms * 0.2) if avg_latency else float(latency_ms)
                 stats.update({
+                    "day": today,
                     "success": success,
                     "fail": fail,
                     "avg_latency_ms": avg_latency,
@@ -75,6 +119,9 @@ class ModelStatsStore:
             return
 
         key = self._key(model)
+        day = await client.hget(key, "day")
+        if day != today:
+            await self._reset_model_stats(client, model, today)
         async with client.pipeline() as pipe:
             pipe.hincrby(key, "success", 1)
             pipe.hset(key, "last_success_ts", now)
@@ -90,13 +137,17 @@ class ModelStatsStore:
 
     async def record_failure(self, model: str, status: int | None = None) -> None:
         now = int(time.time())
+        today = self._current_day()
         client = await self._get_redis()
         if client is None:
             async with self._lock:
                 stats = self._memory.get(model, {})
+                if stats.get("day") != today:
+                    stats = {"day": today, **self._reset_fields()}
                 fail = int(stats.get("fail", 0)) + 1
                 fail_streak = int(stats.get("fail_streak", 0)) + 1
                 stats.update({
+                    "day": today,
                     "fail": fail,
                     "last_fail_ts": now,
                     "fail_streak": fail_streak,
@@ -106,6 +157,9 @@ class ModelStatsStore:
             return
 
         key = self._key(model)
+        day = await client.hget(key, "day")
+        if day != today:
+            await self._reset_model_stats(client, model, today)
         async with client.pipeline() as pipe:
             pipe.hincrby(key, "fail", 1)
             pipe.hincrby(key, "fail_streak", 1)
