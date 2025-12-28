@@ -9,18 +9,20 @@ class GrantPremiumStates(StatesGroup):
     waiting_for_days = State()
 
 
-def register_admin_handlers(dp, stats_service, admin_id: int):
+def register_admin_handlers(dp, stats_service, admin_id: int, state_service):
     @dp.message(Command("admin_grant_premium"))
     async def admin_grant_start(message, state):
         if message.from_user.id != admin_id:
             return
         await state.set_state(GrantPremiumStates.waiting_for_identifier)
+        await state_service.touch(state)
         await message.answer("Введите `user_id` или `username`:")
 
     @dp.message(GrantPremiumStates.waiting_for_identifier)
     async def admin_grant_identifier_received(message, state):
         await state.update_data(identifier=message.text)
         await state.set_state(GrantPremiumStates.waiting_for_days)
+        await state_service.touch(state)
         await message.answer("На сколько дней выдать подписку:")
 
     @dp.message(GrantPremiumStates.waiting_for_days)
@@ -55,15 +57,15 @@ def register_admin_handlers(dp, stats_service, admin_id: int):
 
         stats = stats_service.get_admin_stats()
         stats_message = (
-            "📊 **Статистика бота**\n\n"
-            f"👥 Всего пользователей: **{stats['total_users']}**\n"
-            f"🌱 Новых сегодня: **{stats['new_users_today']}**\n"
-            f"🚶 Активных сегодня: **{stats['active_today']}**\n"
-            f"💎 Активных подписок: **{stats['active_subscriptions']}**\n\n"
-            f"💬 Сообщений в группах (всего): **{stats['group_messages_total']}**\n\n"
-            "--- Расходы за сегодня ---\n"
-            f"📈 Входные токены: **{stats['prompt_tokens_today']:,}**\n"
-            f"📉 Выходные токены: **{stats['completion_tokens_today']:,}**\n"
-            f"💰 Примерная стоимость: **${stats['cost_today']:.4f}**"
+            "📊 <b>Статистика бота</b>\n\n"
+            f"👥 Всего пользователей: <b>{stats['total_users']}</b>\n"
+            f"🌱 Новых сегодня: <b>{stats['new_users_today']}</b>\n"
+            f"🚶 Активных сегодня: <b>{stats['active_today']}</b>\n"
+            f"💎 Активных подписок: <b>{stats['active_subscriptions']}</b>\n\n"
+            f"💬 Сообщений в группах (всего): <b>{stats['group_messages_total']}</b>\n\n"
+            "<b>— Расходы за сегодня —</b>\n"
+            f"📈 Входные токены: <b>{stats['prompt_tokens_today']:,}</b>\n"
+            f"📉 Выходные токены: <b>{stats['completion_tokens_today']:,}</b>\n"
+            f"💰 Примерная стоимость: <b>${stats['cost_today']:.4f}</b>"
         )
-        await message.answer(stats_message, parse_mode="Markdown")
+        await message.answer(stats_message)

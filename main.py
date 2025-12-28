@@ -8,7 +8,6 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import BotCommand
 from aiogram.fsm.storage.memory import MemoryStorage
-from dotenv import load_dotenv
 from aiocryptopay import AioCryptoPay, Networks
 
 import database
@@ -22,16 +21,11 @@ from services.context import ContextService
 from services.limits import LimitsService
 from services.payments import PaymentService
 from services.stats import StatsService
-
-# --- Constants ---
-FREE_TIER_LIMIT = 5
-ADMIN_ID = 6082666805
-
-# --- Pricing Constants (for Gemini 2.5 Flash) ---
-# Prices are per 1,000,000 tokens in USD
-GEMINI_FLASH_INPUT_PRICE_PER_MIL = 0.30  # USD
-GEMINI_FLASH_OUTPUT_PRICE_PER_MIL = 2.50 # USD
-MODEL_NAME = "models/gemini-2.5-flash"
+from services.openrouter import OpenRouterService, OpenRouterRouterService
+from services.ai_router import FreeThenPaidService
+from services.model_stats import ModelStatsStore
+from services.user_state import UserStateService
+import config
 
 # Configure logging with file rotation
 LOG_DIR = "logs"
@@ -54,66 +48,121 @@ root_logger.setLevel(logging.INFO)
 root_logger.addHandler(file_handler)
 root_logger.addHandler(console_handler)
 
-# Load environment variables from .env file
-load_dotenv()
-
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-CRYPTO_PAY_TOKEN = os.getenv("CRYPTO_PAY_TOKEN")
-REDIS_URL = os.getenv("REDIS_URL")
-CONTEXT_TTL_SECONDS = int(os.getenv("CONTEXT_TTL_SECONDS", "21600"))
-
-if not all([TELEGRAM_BOT_TOKEN, GEMINI_API_KEY, CRYPTO_PAY_TOKEN]):
-    raise ValueError("One or more environment variables are missing.")
+config.validate_env()
 
 # --- Bot and Services Initialization ---
 storage = MemoryStorage()
 bot = Bot(
-    token=TELEGRAM_BOT_TOKEN,
+    token=config.TELEGRAM_BOT_TOKEN,
     default=DefaultBotProperties(parse_mode=ParseMode.HTML)
 )
 dp = Dispatcher(storage=storage)
-cryptopay = AioCryptoPay(token=CRYPTO_PAY_TOKEN, network=Networks.MAIN_NET)
+cryptopay = AioCryptoPay(token=config.CRYPTO_PAY_TOKEN, network=Networks.MAIN_NET)
 
 payment_service = PaymentService(bot, cryptopay)
 stats_service = StatsService()
 
-ai_service = AIService(
-    api_key=GEMINI_API_KEY,
-    model_name=MODEL_NAME,
-    input_price_per_mil=GEMINI_FLASH_INPUT_PRICE_PER_MIL,
-    output_price_per_mil=GEMINI_FLASH_OUTPUT_PRICE_PER_MIL,
-)
+stats_store = ModelStatsStore(config.REDIS_URL)
+state_service = UserStateService(config.FSM_STATE_TTL_SECONDS)
 
-MAX_HISTORY_LENGTH = 6
+ai_service = None
+ai_service_free = None
+ai_service_paid = None
+ai_service_free_then_paid = None
+
+if config.LLM_PROVIDER == "openrouter":
+    ai_service = OpenRouterService(
+        api_key=config.OPENROUTER_API_KEY,
+        model_name=config.OPENROUTER_MODEL,
+        base_url=config.OPENROUTER_BASE_URL,
+        input_price_per_mil=config.OPENROUTER_INPUT_PRICE_PER_MIL,
+        output_price_per_mil=config.OPENROUTER_OUTPUT_PRICE_PER_MIL,
+        http_referer=config.OPENROUTER_HTTP_REFERER,
+        app_title=config.OPENROUTER_APP_TITLE,
+    )
+elif config.LLM_PROVIDER == "gemini":
+    ai_service = AIService(
+        api_key=config.GEMINI_API_KEY,
+        model_name=config.MODEL_NAME,
+        input_price_per_mil=config.GEMINI_FLASH_INPUT_PRICE_PER_MIL,
+        output_price_per_mil=config.GEMINI_FLASH_OUTPUT_PRICE_PER_MIL,
+    )
+elif config.LLM_PROVIDER == "hybrid":
+    free_models = config.OPENROUTER_FREE_MODELS or [config.OPENROUTER_FREE_MODEL]
+    ai_service_free = OpenRouterRouterService(
+        api_key=config.OPENROUTER_API_KEY,
+        model_name=free_models[0],
+        base_url=config.OPENROUTER_BASE_URL,
+        input_price_per_mil=config.OPENROUTER_INPUT_PRICE_PER_MIL,
+        output_price_per_mil=config.OPENROUTER_OUTPUT_PRICE_PER_MIL,
+        http_referer=config.OPENROUTER_HTTP_REFERER,
+        app_title=config.OPENROUTER_APP_TITLE,
+        fallback_models=free_models[1:],
+        max_tries=5,
+        stats_store=stats_store,
+    )
+    ai_service_paid = AIService(
+        api_key=config.GEMINI_API_KEY,
+        model_name=config.MODEL_NAME,
+        input_price_per_mil=config.GEMINI_FLASH_INPUT_PRICE_PER_MIL,
+        output_price_per_mil=config.GEMINI_FLASH_OUTPUT_PRICE_PER_MIL,
+    )
+    ai_service_free_then_paid = FreeThenPaidService(ai_service_free, ai_service_paid)
+
 context_store = ContextStore(
-    max_length=MAX_HISTORY_LENGTH,
-    ttl_seconds=CONTEXT_TTL_SECONDS,
-    redis_url=REDIS_URL
+    max_length=config.MAX_HISTORY_LENGTH,
+    ttl_seconds=config.CONTEXT_TTL_SECONDS,
+    redis_url=config.REDIS_URL
 )
 context_service = ContextService(context_store)
-limits_service = LimitsService(FREE_TIER_LIMIT)
+limits_service = LimitsService(config.FREE_TIER_LIMIT, config.PAID_TIER_LIMIT)
 
 # --- Bot commands setup (for the menu) ---
 async def set_user_menus(bot: Bot):
     private_chat_commands = [
-        BotCommand(command="/subscribe", description="💎 Оформить подписку"),
-        BotCommand(command="/status", description="👤 Посмотреть статус"),
-        BotCommand(command="/reset", description="🔄 Начать новый диалог"),
+        BotCommand(command="subscribe", description="💎 Оформить подписку"),
+        BotCommand(command="status", description="👤 Посмотреть статус"),
+        BotCommand(command="reset", description="🔄 Начать новый диалог"),
     ]
-    await bot.set_my_commands(private_chat_commands, scope=types.BotCommandScopeAllPrivateChats())
+    try:
+        logging.info("Setting private chat commands: count=%s commands=%s", len(private_chat_commands), [c.command for c in private_chat_commands])
+        if private_chat_commands:
+            await bot.set_my_commands(private_chat_commands, scope=types.BotCommandScopeAllPrivateChats())
+        else:
+            logging.warning("Skipping private chat commands: list is empty")
+    except Exception:
+        logging.exception("Failed to set private chat commands")
 
     group_chat_commands = [
-        BotCommand(command="/ask", description="❓ Задать вопрос AI (в группе)"),
-        BotCommand(command="/translate", description="🇬🇧 Перевести на английский"),
+        BotCommand(command="ask", description="❓ Задать вопрос AI (в группе)"),
+        BotCommand(command="translate", description="🇬🇧 Перевести на английский"),
     ]
-    await bot.set_my_commands(group_chat_commands, scope=types.BotCommandScopeAllGroupChats())
+    try:
+        logging.info("Setting group chat commands: count=%s commands=%s", len(group_chat_commands), [c.command for c in group_chat_commands])
+        if group_chat_commands:
+            await bot.set_my_commands(group_chat_commands, scope=types.BotCommandScopeAllGroupChats())
+        else:
+            logging.warning("Skipping group chat commands: list is empty")
+    except Exception:
+        logging.exception("Failed to set group chat commands")
 
     admin_commands = private_chat_commands + group_chat_commands + [
-        BotCommand(command="/admin_grant_premium", description="👑 Выдать премиум"),
-        BotCommand(command="/admin_stats", description="📊 Статистика")
+        BotCommand(command="admin_grant_premium", description="👑 Выдать премиум"),
+        BotCommand(command="admin_stats", description="📊 Статистика")
     ]
-    await bot.set_my_commands(admin_commands, scope=types.BotCommandScopeChat(chat_id=ADMIN_ID))
+    try:
+        logging.info(
+            "Setting admin chat commands: count=%s commands=%s admin_id=%s",
+            len(admin_commands),
+            [c.command for c in admin_commands],
+            config.ADMIN_ID,
+        )
+        if admin_commands:
+            await bot.set_my_commands(admin_commands, scope=types.BotCommandScopeChat(chat_id=config.ADMIN_ID))
+        else:
+            logging.warning("Skipping admin chat commands: list is empty")
+    except Exception:
+        logging.exception("Failed to set admin commands")
 
 # A unique phrase to identify the bot's question for replies
 ASK_COMMAND_QUESTION = "Что вы хотите спросить у AI?"
@@ -121,6 +170,11 @@ BOT_ID = 0
 
 
 def register_handlers():
+    def get_ai_service(status: str):
+        if config.LLM_PROVIDER == "hybrid":
+            return ai_service_paid if status == "paid" else ai_service_free_then_paid
+        return ai_service
+
     register_user_handlers(
         dp=dp,
         bot=bot,
@@ -129,6 +183,8 @@ def register_handlers():
         limits_service=limits_service,
         ask_command_question=ASK_COMMAND_QUESTION,
         get_bot_id=lambda: BOT_ID,
+        get_ai_service=get_ai_service,
+        state_service=state_service,
     )
     register_group_handlers(
         dp=dp,
@@ -137,6 +193,7 @@ def register_handlers():
         context_service=context_service,
         limits_service=limits_service,
         ask_command_question=ASK_COMMAND_QUESTION,
+        get_ai_service=get_ai_service,
     )
     register_payment_handlers(
         dp=dp,
@@ -146,21 +203,40 @@ def register_handlers():
     register_admin_handlers(
         dp=dp,
         stats_service=stats_service,
-        admin_id=ADMIN_ID,
+        admin_id=config.ADMIN_ID,
+        state_service=state_service,
     )
 
 
 async def main():
     global BOT_ID
+    logging.info("Boot marker: main() starting (v2)")
     BOT_ID = (await bot.get_me()).id
     logging.info(f"Bot ID set to: {BOT_ID}")
 
     register_handlers()
-    await set_user_menus(bot)
+    if config.LLM_PROVIDER == "hybrid" and config.OPENROUTER_AUTO_UPDATE_FREE_MODELS and ai_service_free:
+        async def refresh_free_models_loop():
+            while True:
+                try:
+                    await ai_service_free.refresh_free_models()
+                except Exception as e:
+                    logging.warning(f"OpenRouter free models refresh failed: {e}")
+                await asyncio.sleep(config.OPENROUTER_FREE_MODELS_REFRESH_SECONDS)
+        asyncio.create_task(refresh_free_models_loop())
+    logging.info("About to set bot commands")
+    try:
+        await set_user_menus(bot)
+        logging.info("Bot commands set (or skipped if empty)")
+    except Exception:
+        logging.exception("Failed to set bot commands")
     logging.info("Starting bot...")
     try:
         await dp.start_polling(bot)
     finally:
+        for service in (ai_service, ai_service_free, ai_service_paid, ai_service_free_then_paid, stats_store):
+            if service and hasattr(service, "close"):
+                await service.close()
         await context_store.close()
 
 
@@ -172,3 +248,4 @@ if __name__ == "__main__":
         logging.info("Bot stopped by user.")
     except Exception as e:
         logging.error(f"An unexpected error occurred: {e}")
+stats_store = ModelStatsStore(config.REDIS_URL)

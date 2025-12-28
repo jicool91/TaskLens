@@ -30,6 +30,8 @@ def setup_database():
                     status TEXT DEFAULT 'free',
                     daily_requests INTEGER DEFAULT 0,
                     last_request_date TEXT,
+                    bonus_requests INTEGER DEFAULT 0,
+                    bonus_date TEXT,
                     subscribed_until TEXT,
                     created_at TEXT DEFAULT (datetime('now', 'localtime'))
                 );
@@ -39,6 +41,10 @@ def setup_database():
             columns = {row[1] for row in c.fetchall()}
             if "username_lower" not in columns:
                 c.execute("ALTER TABLE users ADD COLUMN username_lower TEXT;")
+            if "bonus_requests" not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN bonus_requests INTEGER DEFAULT 0;")
+            if "bonus_date" not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN bonus_date TEXT;")
             c.execute("UPDATE users SET username_lower = lower(username) WHERE username_lower IS NULL AND username IS NOT NULL;")
             c.execute("""
                 CREATE TABLE IF NOT EXISTS daily_stats (
@@ -275,6 +281,13 @@ def get_user(user_id: int):
     return user_data
 
 
+def get_user_dict(user_id: int):
+    """Fetches a single user's data as a dict."""
+    row = get_user(user_id)
+    if row is None:
+        return None
+    return dict(row)
+
 def find_user_by_username(username: str):
     """Finds a user by their username (case-insensitive)."""
     conn = create_connection()
@@ -323,6 +336,28 @@ def increment_request_count(user_id: int):
         finally:
             conn.close()
 
+def apply_daily_bonus(user_id: int, bonus_requests: int) -> bool:
+    """Applies a one-time daily bonus request count. Returns True if applied."""
+    conn = create_connection()
+    if conn:
+        try:
+            c = conn.cursor()
+            today = datetime.now().date().isoformat()
+            c.execute("SELECT bonus_date FROM users WHERE user_id = ?", (user_id,))
+            row = c.fetchone()
+            if row and row[0] == today:
+                return False
+            c.execute(
+                "UPDATE users SET bonus_requests = ?, bonus_date = ? WHERE user_id = ?",
+                (bonus_requests, today, user_id),
+            )
+            conn.commit()
+            return True
+        except sqlite3.Error as e:
+            logging.error(f"Error applying daily bonus for user {user_id}: {e}")
+        finally:
+            conn.close()
+    return False
 def update_user_subscription(user_id: int, status: str, duration_days: int = None):
     """
     Updates a user's subscription status and optionally sets the subscription expiry date.
