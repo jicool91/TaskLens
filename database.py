@@ -25,6 +25,7 @@ def setup_database():
                 CREATE TABLE IF NOT EXISTS users (
                     user_id INTEGER PRIMARY KEY,
                     username TEXT,
+                    username_lower TEXT,
                     first_name TEXT,
                     status TEXT DEFAULT 'free',
                     daily_requests INTEGER DEFAULT 0,
@@ -33,6 +34,12 @@ def setup_database():
                     created_at TEXT DEFAULT (datetime('now', 'localtime'))
                 );
             """)
+            # Backfill missing column for existing databases
+            c.execute("PRAGMA table_info(users);")
+            columns = {row[1] for row in c.fetchall()}
+            if "username_lower" not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN username_lower TEXT;")
+            c.execute("UPDATE users SET username_lower = lower(username) WHERE username_lower IS NULL AND username IS NOT NULL;")
             c.execute("""
                 CREATE TABLE IF NOT EXISTS daily_stats (
                     date TEXT PRIMARY KEY,
@@ -231,14 +238,19 @@ def add_or_update_user(user_id: int, username: str, first_name: str):
         try:
             c = conn.cursor()
             today = datetime.now().date().isoformat()
+            username_lower = username.lower() if username else None
             
             # Try to insert a new user. If user_id already exists, do nothing.
-            c.execute("INSERT OR IGNORE INTO users (user_id, username, first_name, last_request_date) VALUES (?, ?, ?, ?)",
-                      (user_id, username, first_name, today))
+            c.execute(
+                "INSERT OR IGNORE INTO users (user_id, username, username_lower, first_name, last_request_date) VALUES (?, ?, ?, ?, ?)",
+                (user_id, username, username_lower, first_name, today)
+            )
 
             # In case the user's name or username changed, update them.
-            c.execute("UPDATE users SET username = ?, first_name = ? WHERE user_id = ?",
-                      (username, first_name, user_id))
+            c.execute(
+                "UPDATE users SET username = ?, username_lower = ?, first_name = ? WHERE user_id = ?",
+                (username, username_lower, first_name, user_id)
+            )
             
             conn.commit()
         except sqlite3.Error as e:
@@ -272,11 +284,11 @@ def find_user_by_username(username: str):
             # Clean username if it starts with @
             if username.startswith('@'):
                 username = username[1:]
+            username_lower = username.lower()
             
             conn.row_factory = sqlite3.Row
             c = conn.cursor()
-            # Using LIKE for case-insensitive search
-            c.execute("SELECT * FROM users WHERE username LIKE ?", (username,))
+            c.execute("SELECT * FROM users WHERE username_lower = ?", (username_lower,))
             user_data = c.fetchone()
         except sqlite3.Error as e:
             logging.error(f"Error fetching user by username {username}: {e}")
