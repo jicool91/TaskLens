@@ -5,26 +5,29 @@ from aiogram.filters import Command
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import database
+from utils.keyboards import build_subscribe_keyboard
 
 
 def register_payment_handlers(dp, bot, payment_service):
-    @dp.message(Command("subscribe"))
-    async def subscribe(message: types.Message):
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+    def _subscribe_menu():
+        return InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="💳 ЮKassa", callback_data="payment_yookassa")],
             [InlineKeyboardButton(text="⭐ Telegram Stars", callback_data="payment_stars")],
             [InlineKeyboardButton(text="❌ Отмена", callback_data="delete_message")],
         ])
-        await message.answer("Выберите способ оплаты:", reply_markup=keyboard)
+
+    @dp.message(Command("subscribe"))
+    async def subscribe(message: types.Message):
+        await message.answer("Выберите способ оплаты:", reply_markup=_subscribe_menu())
+
+    @dp.callback_query(lambda c: c.data == "open_subscribe")
+    async def open_subscribe_handler(callback_query: types.CallbackQuery):
+        await callback_query.message.edit_text("Выберите способ оплаты:", reply_markup=_subscribe_menu())
+        await callback_query.answer()
 
     @dp.callback_query(lambda c: c.data == "back_to_subscribe")
     async def back_to_subscribe_handler(callback_query: types.CallbackQuery):
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💳 ЮKassa", callback_data="payment_yookassa")],
-            [InlineKeyboardButton(text="⭐ Telegram Stars", callback_data="payment_stars")],
-            [InlineKeyboardButton(text="❌ Отмена", callback_data="delete_message")],
-        ])
-        await callback_query.message.edit_text("Выберите способ оплаты:", reply_markup=keyboard)
+        await callback_query.message.edit_text("Выберите способ оплаты:", reply_markup=_subscribe_menu())
 
     @dp.callback_query(lambda c: c.data == "delete_message")
     async def delete_message_handler(callback_query: types.CallbackQuery):

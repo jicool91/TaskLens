@@ -27,7 +27,7 @@ class LimitsServiceTests(unittest.TestCase):
         self.database.increment_request_count(user_id)
         self.database.increment_request_count(user_id)
 
-        limits = LimitsService(free_tier_limit=2)
+        limits = LimitsService(free_tier_limit=2, paid_tier_limit=5)
         self.assertFalse(limits.is_allowed(user_id))
 
     def test_paid_user_allowed(self):
@@ -37,8 +37,12 @@ class LimitsServiceTests(unittest.TestCase):
         self.database.add_or_update_user(user_id, "paid_user", "Paid")
         self.database.update_user_subscription(user_id, "paid", 30)
 
-        limits = LimitsService(free_tier_limit=1)
+        limits = LimitsService(free_tier_limit=1, paid_tier_limit=2)
         self.assertTrue(limits.is_allowed(user_id))
+
+        self.database.increment_request_count(user_id)
+        self.database.increment_request_count(user_id)
+        self.assertFalse(limits.is_allowed(user_id))
 
 
 if __name__ == "__main__":
