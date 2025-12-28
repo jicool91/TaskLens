@@ -117,27 +117,26 @@ def register_user_handlers(
             "Corrected English Translation:"
         )
 
-        placeholder = None
         try:
             selected_ai_service = _resolve_ai_service(message.from_user)
             if not selected_ai_service.is_ready():
                 await message.reply(ai_unavailable_text())
                 return
 
-        await generate_and_send_reply(
-            bot=bot,
-            ai_service=selected_ai_service,
-            context_service=context_service,
-            reply_message=original_message,
-            prompt_text=prompt,
-            history=[],
-            user_id=message.from_user.id,
-            context_label="group",
-            command_label="/translate",
-            update_context=False,
-            increment_count=True,
-            placeholder_text=translate_placeholder_text(),
-        )
+            await generate_and_send_reply(
+                bot=bot,
+                ai_service=selected_ai_service,
+                context_service=context_service,
+                reply_message=original_message,
+                prompt_text=prompt,
+                history=[],
+                user_id=message.from_user.id,
+                context_label="group",
+                command_label="/translate",
+                update_context=False,
+                increment_count=True,
+                placeholder_text=translate_placeholder_text(),
+            )
         except Exception as e:
             logging.error(f"Error during /translate command for message {original_message.message_id}: {e}")
             await message.reply(translate_error_text())
