@@ -2,10 +2,13 @@ import logging
 import time
 
 import google.generativeai as genai
-
 import database
+from services.openrouter import OpenRouterError
 from utils.logging_utils import log_ai_success
 from utils.text import sanitize_html
+import config
+from utils.keyboards import build_subscribe_keyboard
+from utils.messages import free_models_exhausted_text
 
 
 async def generate_and_send_reply(
@@ -113,6 +116,27 @@ async def generate_and_send_reply(
             await bot.edit_message_text(chat_id=reply_message.chat.id, message_id=placeholder_message.message_id, text=error_text)
         else:
             await reply_message.reply(error_text)
+    except OpenRouterError as e:
+        if "FREE_MODELS_EXHAUSTED" in (e.body or ""):
+            if placeholder_message:
+                await bot.edit_message_text(
+                    chat_id=reply_message.chat.id,
+                    message_id=placeholder_message.message_id,
+                    text=free_models_exhausted_text(),
+                    reply_markup=build_subscribe_keyboard(config.BONUS_REQUESTS),
+                )
+            else:
+                await reply_message.reply(
+                    free_models_exhausted_text(),
+                    reply_markup=build_subscribe_keyboard(config.BONUS_REQUESTS),
+                )
+        else:
+            logging.error(f"OpenRouter error for chat_id {reply_message.chat.id}: {e.status} {e.body}")
+            error_text = "Произошла ошибка при обращении к AI. Попробуйте позже или оформите подписку."
+            if placeholder_message:
+                await bot.edit_message_text(chat_id=reply_message.chat.id, message_id=placeholder_message.message_id, text=error_text)
+            else:
+                await reply_message.reply(error_text)
     except Exception as e:
         logging.error(f"Error processing Gemini request for chat_id {reply_message.chat.id}: {e}")
         error_text = "Произошла ошибка при обращении к AI. Попробуйте сбросить диалог командой /reset."

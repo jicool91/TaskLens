@@ -2,14 +2,18 @@ from aiogram.filters import Command
 
 import database
 from handlers.response import generate_and_send_reply
+from utils.messages import limit_reached_text
 
 
-def register_group_handlers(dp, bot, ai_service, context_service, limits_service, ask_command_question: str):
+def register_group_handlers(dp, bot, ai_service, context_service, limits_service, ask_command_question: str, get_ai_service):
     @dp.message(Command("ask"))
     async def ask_in_group(message):
         if message.chat.type in ["group", "supergroup"] and message.reply_to_message and message.reply_to_message.text:
             original_message = message.reply_to_message
             user = message.from_user
+            user_data = database.get_user(user.id)
+            status = user_data["status"] if user_data else "free"
+            selected_ai_service = get_ai_service(status)
 
             context_messages = database.get_contextual_messages(
                 chat_id=original_message.chat.id,
@@ -35,12 +39,17 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
             database.add_or_update_user(user.id, user.username, user.first_name)
 
             if not limits_service.is_allowed(user.id):
-                await message.reply("Вы достигли дневного лимита. Нажмите /status или /subscribe.")
+                from utils.keyboards import build_subscribe_keyboard
+                import config
+                await message.reply(
+                    limit_reached_text(),
+                    reply_markup=build_subscribe_keyboard(config.BONUS_REQUESTS),
+                )
                 return
 
             await generate_and_send_reply(
                 bot=bot,
-                ai_service=ai_service,
+                ai_service=selected_ai_service,
                 context_service=context_service,
                 reply_message=original_message,
                 prompt_text=question_text,

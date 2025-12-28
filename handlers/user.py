@@ -8,6 +8,13 @@ import database
 import config
 from handlers.response import generate_and_send_reply
 from utils.text import sanitize_html
+from utils.messages import (
+    limit_reached_text,
+    state_active_text,
+    translate_group_only_text,
+    bonus_applied_text,
+    bonus_already_text,
+)
 
 
 def register_user_handlers(
@@ -89,7 +96,7 @@ def register_user_handlers(
     @dp.message(Command("translate"))
     async def translate_command_handler(message):
         if message.chat.type == "private":
-            await message.reply("Эта команда доступна только в групповых чатах.")
+            await message.reply(translate_group_only_text())
             return
 
         if not message.reply_to_message or not message.reply_to_message.text:
@@ -168,7 +175,7 @@ def register_user_handlers(
             else:
                 logging.info("State active for user_id=%s state=%s", message.from_user.id, current_state)
                 if message.chat.type == "private":
-                    await message.reply("У вас есть незавершённое действие. Напишите /cancel чтобы отменить.")
+                    await message.reply(state_active_text())
                 return
 
         is_reply_to_bot_ask = (
@@ -189,7 +196,7 @@ def register_user_handlers(
         if not limits_service.is_allowed(user.id):
             from utils.keyboards import build_subscribe_keyboard
             await message.reply(
-                "Вы достигли дневного лимита. Нажмите /status, чтобы узнать подробности, или оформите подписку.",
+                limit_reached_text(),
                 reply_markup=build_subscribe_keyboard(config.BONUS_REQUESTS),
             )
             return
@@ -214,6 +221,6 @@ def register_user_handlers(
     async def bonus_requests_handler(callback_query):
         applied = database.apply_daily_bonus(callback_query.from_user.id, config.BONUS_REQUESTS)
         if applied:
-            await callback_query.answer(f"Готово! Добавлено +{config.BONUS_REQUESTS} запросов на сегодня.", show_alert=True)
+            await callback_query.answer(bonus_applied_text(config.BONUS_REQUESTS), show_alert=True)
         else:
-            await callback_query.answer("Бонус на сегодня уже был получен.", show_alert=True)
+            await callback_query.answer(bonus_already_text(), show_alert=True)
