@@ -32,6 +32,21 @@ class OpenRouterError(RuntimeError):
         self.body = body
 
 
+def _classify_openrouter_error(status: int, body: str) -> str:
+    text = (body or "").lower()
+    if status == 429 or "rate limit" in text or "too many requests" in text:
+        return "rate_limit"
+    if status == 402 or "quota" in text or "insufficient" in text:
+        return "quota"
+    if status in {503, 504} or "overloaded" in text or "temporarily" in text:
+        return "overloaded"
+    if status == 400 and ("context" in text or "maximum" in text or "token" in text):
+        return "context_limit"
+    if status == 401 or "unauthorized" in text or "invalid api key" in text:
+        return "auth"
+    return "unknown"
+
+
 class FreeModelsExhausted(OpenRouterError):
     def __init__(self):
         super().__init__(429, "FREE_MODELS_EXHAUSTED")
@@ -138,7 +153,14 @@ class OpenRouterService:
         async with self._session.post(url, json=payload, headers=self._build_headers()) as resp:
             if resp.status != 200:
                 text = await resp.text()
-                logging.error("OpenRouter error: status=%s body=%s", resp.status, text)
+                reason = _classify_openrouter_error(resp.status, text)
+                logging.error(
+                    "OpenRouter error: status=%s reason=%s model=%s body=%s",
+                    resp.status,
+                    reason,
+                    model_name or self._model_name,
+                    text,
+                )
                 raise OpenRouterError(resp.status, text)
             data = await resp.json()
 
@@ -232,7 +254,9 @@ class OpenRouterRouterService(OpenRouterService):
 
     async def _request_with_fallback(self, prompt: str, history: list) -> tuple[str, dict]:
         last_error = None
-        for model_name in await self._select_models():
+        models = await self._select_models()
+        total = len(models)
+        for idx, model_name in enumerate(models, start=1):
             try:
                 start = time.monotonic()
                 text, usage = await self._request(prompt, history, model_name=model_name)
@@ -240,10 +264,25 @@ class OpenRouterRouterService(OpenRouterService):
                 self._last_success_model = model_name
                 if self._stats:
                     await self._stats.record_success(model_name, latency_ms)
-                logging.info("OpenRouter model success: %s latency_ms=%s", model_name, latency_ms)
+                logging.info(
+                    "OpenRouter model success: %s latency_ms=%s attempt=%s/%s",
+                    model_name,
+                    latency_ms,
+                    idx,
+                    total,
+                )
                 return text, usage
             except OpenRouterError as e:
                 last_error = e
+                reason = _classify_openrouter_error(e.status, e.body)
+                logging.warning(
+                    "OpenRouter model отказ: model=%s status=%s reason=%s attempt=%s/%s",
+                    model_name,
+                    e.status,
+                    reason,
+                    idx,
+                    total,
+                )
                 if self._stats:
                     await self._stats.record_failure(model_name, e.status)
                 if e.status in {402, 429, 503, 504}:
@@ -252,6 +291,7 @@ class OpenRouterRouterService(OpenRouterService):
                     continue
                 raise
         if last_error:
+            logging.warning("OpenRouter free models exhausted: attempts=%s last_status=%s", total, last_error.status)
             raise FreeModelsExhausted()
         raise FreeModelsExhausted()
 
