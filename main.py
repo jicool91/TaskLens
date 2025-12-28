@@ -26,6 +26,7 @@ from services.openrouter import OpenRouterService, OpenRouterRouterService
 from services.ai_router import FreeThenPaidService
 from services.model_stats import ModelStatsStore
 from services.user_state import UserStateService
+from services.repository import Repository
 import config
 
 # Configure logging with file rotation
@@ -68,6 +69,7 @@ stats_service = StatsService()
 
 stats_store = ModelStatsStore(config.REDIS_URL)
 state_service = UserStateService(config.FSM_STATE_TTL_SECONDS)
+repo = Repository()
 
 ai_service = None
 ai_service_free = None
@@ -189,6 +191,7 @@ def register_handlers():
         get_bot_id=lambda: BOT_ID,
         get_ai_service=get_ai_service,
         state_service=state_service,
+        repo=repo,
     )
     register_group_handlers(
         dp=dp,
@@ -198,17 +201,20 @@ def register_handlers():
         limits_service=limits_service,
         ask_command_question=ASK_COMMAND_QUESTION,
         get_ai_service=get_ai_service,
+        repo=repo,
     )
     register_payment_handlers(
         dp=dp,
         bot=bot,
         payment_service=payment_service,
+        repo=repo,
     )
     register_admin_handlers(
         dp=dp,
         stats_service=stats_service,
         admin_id=config.ADMIN_ID,
         state_service=state_service,
+        repo=repo,
     )
 
 

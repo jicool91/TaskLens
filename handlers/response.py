@@ -21,6 +21,7 @@ async def generate_and_send_reply(
     bot,
     ai_service,
     context_service,
+    repo,
     reply_message,
     prompt_text: str,
     history: list,
@@ -97,7 +98,7 @@ async def generate_and_send_reply(
                     provider = ai_service.provider_name
 
                 prompt_tokens, completion_tokens, cost = ai_service.compute_usage(usage)
-                database.update_token_usage(prompt_tokens, completion_tokens, cost)
+                repo.update_token_usage(prompt_tokens, completion_tokens, cost)
                 elapsed_ms = int((time.monotonic() - start_time) * 1000)
                 log_ai_success({
                     "event": "ai_response_ok",
@@ -122,7 +123,7 @@ async def generate_and_send_reply(
                 await context_service.append(reply_message.chat.id, "model", full_response_text)
 
             if increment_count:
-                database.increment_request_count(user_id)
+                repo.increment_request_count(user_id)
 
         return True
 

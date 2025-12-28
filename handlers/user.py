@@ -39,16 +39,17 @@ def register_user_handlers(
     get_bot_id,
     get_ai_service,
     state_service,
+    repo,
 ):
     def _resolve_ai_service(user):
-        database.add_or_update_user(user.id, user.username, user.first_name)
-        user_data = database.get_user(user.id)
+        repo.add_or_update_user(user.id, user.username, user.first_name)
+        user_data = repo.get_user(user.id)
         status = user_data["status"] if user_data else "free"
         return get_ai_service(status)
 
     @dp.message(CommandStart())
     async def send_welcome(message):
-        database.add_or_update_user(message.from_user.id, message.from_user.username, message.from_user.first_name)
+        repo.add_or_update_user(message.from_user.id, message.from_user.username, message.from_user.first_name)
         await message.reply(welcome_text())
 
     @dp.message(Command("reset"))
@@ -67,8 +68,8 @@ def register_user_handlers(
     @dp.message(Command("status"))
     async def show_status(message):
         user = message.from_user
-        database.add_or_update_user(user.id, user.username, user.first_name)
-        user_data = database.get_user(user.id)
+        repo.add_or_update_user(user.id, user.username, user.first_name)
+        user_data = repo.get_user(user.id)
         if user_data:
             today = datetime.now().date()
             requests_today = 0
@@ -127,6 +128,7 @@ def register_user_handlers(
                 bot=bot,
                 ai_service=selected_ai_service,
                 context_service=context_service,
+                repo=repo,
                 reply_message=original_message,
                 prompt_text=prompt,
                 history=[],
@@ -151,8 +153,8 @@ def register_user_handlers(
         )
         if message.chat.type in ["group", "supergroup"] and message.text:
             if message.from_user and not message.from_user.is_bot:
-                database.add_or_update_user(message.from_user.id, message.from_user.username, message.from_user.first_name)
-            database.log_group_message(
+                repo.add_or_update_user(message.from_user.id, message.from_user.username, message.from_user.first_name)
+            repo.log_group_message(
                 message_id=message.message_id,
                 chat_id=message.chat.id,
                 user_id=message.from_user.id,
@@ -183,7 +185,7 @@ def register_user_handlers(
             return
 
         user = message.from_user
-        database.add_or_update_user(user.id, user.username, user.first_name)
+        repo.add_or_update_user(user.id, user.username, user.first_name)
         selected_ai_service = _resolve_ai_service(user)
 
         if not limits_service.is_allowed(user.id):
@@ -199,6 +201,7 @@ def register_user_handlers(
             bot=bot,
             ai_service=selected_ai_service,
             context_service=context_service,
+            repo=repo,
             reply_message=message,
             prompt_text=message.text,
             history=history,
@@ -212,7 +215,7 @@ def register_user_handlers(
 
     @dp.callback_query(lambda c: c.data == "bonus_requests")
     async def bonus_requests_handler(callback_query):
-        applied = database.apply_daily_bonus(callback_query.from_user.id, config.BONUS_REQUESTS)
+        applied = repo.apply_daily_bonus(callback_query.from_user.id, config.BONUS_REQUESTS)
         if applied:
             await callback_query.answer(bonus_applied_text(config.BONUS_REQUESTS), show_alert=True)
         else:

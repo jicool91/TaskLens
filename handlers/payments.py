@@ -4,7 +4,6 @@ from aiogram import types
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-import database
 from utils.keyboards import build_subscribe_keyboard
 from utils.messages import (
     payment_choose_method_text,
@@ -38,7 +37,7 @@ from utils.messages import (
 )
 
 
-def register_payment_handlers(dp, bot, payment_service):
+def register_payment_handlers(dp, bot, payment_service, repo):
     def _subscribe_menu():
         return InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=btn_yookassa_text(), callback_data="payment_yookassa")],
@@ -205,7 +204,7 @@ def register_payment_handlers(dp, bot, payment_service):
             payment_service.apply_subscription(user_id, duration_days)
             payment_service.mark_processed("cryptopay", payment_id)
             await callback_query.message.edit_text(payment_crypto_success_text(duration_days))
-            user_data = database.get_user(user_id)
+            user_data = repo.get_user(user_id)
             if user_data:
                 await bot.send_message(user_id, payment_status_updated_text(user_data['subscribed_until']))
         else:

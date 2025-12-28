@@ -1,7 +1,6 @@
 from aiogram.filters import Command
 from aiogram.fsm.state import State, StatesGroup
 
-import database
 from utils.messages import (
     admin_prompt_identifier_text,
     admin_prompt_days_text,
@@ -17,7 +16,7 @@ class GrantPremiumStates(StatesGroup):
     waiting_for_days = State()
 
 
-def register_admin_handlers(dp, stats_service, admin_id: int, state_service):
+def register_admin_handlers(dp, stats_service, admin_id: int, state_service, repo):
     @dp.message(Command("admin_grant_premium"))
     async def admin_grant_start(message, state):
         if message.from_user.id != admin_id:
@@ -43,7 +42,7 @@ def register_admin_handlers(dp, stats_service, admin_id: int, state_service):
             try:
                 target_user_id = int(identifier)
             except ValueError:
-                db_user = database.find_user_by_username(identifier)
+                db_user = repo.find_user_by_username(identifier)
                 if db_user:
                     target_user_id = db_user["user_id"]
                 else:
@@ -51,7 +50,7 @@ def register_admin_handlers(dp, stats_service, admin_id: int, state_service):
                     await state.clear()
                     return
             if target_user_id:
-                database.update_user_subscription(target_user_id, "paid", duration_days)
+                repo.update_user_subscription(target_user_id, "paid", duration_days)
                 await message.answer(admin_grant_success_text(identifier, target_user_id, duration_days))
         except ValueError:
             await message.answer(admin_invalid_days_text())
