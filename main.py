@@ -5,13 +5,13 @@ import os
 import re # For HTML sanitization
 import time
 import json
-from datetime import datetime, timedelta
+from datetime import datetime
 
 # Third-party libraries
 import google.generativeai as genai
 from aiogram import Bot, Dispatcher, types
 from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode, ChatAction
+from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
 from aiogram.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice
 from aiogram.fsm.context import FSMContext
@@ -23,6 +23,9 @@ from aiocryptopay import AioCryptoPay, Networks
 # Local application imports
 import database
 from context_store import ContextStore
+from services.ai import AIService
+from services.context import ContextService
+from services.limits import LimitsService
 
 def sanitize_html(text: str) -> str:
     """
@@ -124,13 +127,12 @@ cryptopay = AioCryptoPay(token=CRYPTO_PAY_TOKEN, network=Networks.MAIN_NET)
 
 
 # --- Gemini AI Configuration ---
-model = None
-try:
-    genai.configure(api_key=GEMINI_API_KEY)
-    model = genai.GenerativeModel(model_name=MODEL_NAME)
-    logging.info("Gemini model configured successfully.")
-except Exception as e:
-    logging.error(f"Failed to configure Gemini: {e}")
+ai_service = AIService(
+    api_key=GEMINI_API_KEY,
+    model_name=MODEL_NAME,
+    input_price_per_mil=GEMINI_FLASH_INPUT_PRICE_PER_MIL,
+    output_price_per_mil=GEMINI_FLASH_OUTPUT_PRICE_PER_MIL,
+)
 
 
 # --- Conversation History ---
@@ -140,6 +142,8 @@ context_store = ContextStore(
     ttl_seconds=CONTEXT_TTL_SECONDS,
     redis_url=REDIS_URL
 )
+context_service = ContextService(context_store)
+limits_service = LimitsService(FREE_TIER_LIMIT)
 
 
 # --- Bot commands setup (for the menu) ---
@@ -199,9 +203,17 @@ async def translate_command_handler(message: types.Message):
 
     placeholder = None
     try:
+        if not ai_service.is_ready():
+            await message.reply("К сожалению, модель AI сейчас недоступна.")
+            return
+
         placeholder = await original_message.reply("⏳ Перевожу на английский...")
-        
-        chat_session = model.start_chat(history=[])
+
+        chat_session = ai_service.start_chat(history=[])
+        if chat_session is None:
+            await placeholder.edit_text("К сожалению, модель AI сейчас недоступна.")
+            return
+
         response = await chat_session.send_message_async(prompt)
         translated_text = sanitize_html(response.text)
 
@@ -230,11 +242,123 @@ def log_ai_success(event: dict) -> None:
     logging.info(json.dumps(event, ensure_ascii=False))
 
 
+async def generate_and_send_reply(
+    reply_message: types.Message,
+    prompt_text: str,
+    history: list,
+    user_id: int,
+    context_label: str,
+    command_label: str,
+    update_context: bool,
+    increment_count: bool,
+    placeholder_text: str,
+):
+    if not ai_service.is_ready():
+        await reply_message.reply("К сожалению, модель AI сейчас недоступна.")
+        return False
+
+    chat_session = ai_service.start_chat(history=history)
+    if chat_session is None:
+        await reply_message.reply("К сожалению, модель AI сейчас недоступна.")
+        return False
+
+    start_time = time.monotonic()
+    placeholder_message = None
+    full_response_text = ""
+    try:
+        placeholder_message = await reply_message.reply(placeholder_text)
+
+        response_stream = await chat_session.send_message_async(prompt_text, stream=True)
+        async for chunk in response_stream:
+            if hasattr(chunk, "text"):
+                full_response_text += chunk.text
+
+        full_response_text = sanitize_html(full_response_text)
+        if not full_response_text.strip():
+            await bot.edit_message_text(
+                chat_id=reply_message.chat.id,
+                message_id=placeholder_message.message_id,
+                text="К сожалению, не удалось сгенерировать содержательный ответ.",
+            )
+            return False
+
+        max_len = 4096
+        first_chunk = full_response_text[:max_len]
+        if len(full_response_text) > max_len:
+            last_newline = first_chunk.rfind("\n")
+            if last_newline != -1:
+                first_chunk = full_response_text[:last_newline]
+
+        await bot.edit_message_text(
+            chat_id=reply_message.chat.id,
+            message_id=placeholder_message.message_id,
+            text=first_chunk,
+        )
+
+        remaining_text = full_response_text[len(first_chunk):].strip()
+        while remaining_text:
+            next_chunk = remaining_text[:max_len]
+            if len(remaining_text) > max_len:
+                last_newline = next_chunk.rfind("\n")
+                if last_newline != -1:
+                    next_chunk = remaining_text[:last_newline]
+            await reply_message.reply(next_chunk)
+            remaining_text = remaining_text[len(next_chunk):].strip()
+
+        if full_response_text:
+            try:
+                usage = response_stream.usage_metadata
+                prompt_tokens, completion_tokens, cost = ai_service.compute_usage(usage)
+                database.update_token_usage(prompt_tokens, completion_tokens, cost)
+                elapsed_ms = int((time.monotonic() - start_time) * 1000)
+                log_ai_success({
+                    "event": "ai_response_ok",
+                    "context": context_label,
+                    "command": command_label,
+                    "model": ai_service.model_name,
+                    "chat_id": reply_message.chat.id,
+                    "user_id": user_id,
+                    "message_id": reply_message.message_id,
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "cost_usd": round(cost, 6),
+                    "response_chars": len(full_response_text),
+                    "elapsed_ms": elapsed_ms,
+                })
+            except Exception as e:
+                logging.error(f"Failed to update token usage: {e}")
+
+            if update_context:
+                await context_service.append(reply_message.chat.id, "user", prompt_text)
+                await context_service.append(reply_message.chat.id, "model", full_response_text)
+
+            if increment_count:
+                database.increment_request_count(user_id)
+
+        return True
+
+    except genai.types.StopCandidateException as e:
+        logging.warning(f"Response for chat_id {reply_message.chat.id} was blocked: {e}")
+        error_text = "Мой ответ был заблокирован из-за политики безопасности. Пожалуйста, переформулируйте ваш запрос."
+        if placeholder_message:
+            await bot.edit_message_text(chat_id=reply_message.chat.id, message_id=placeholder_message.message_id, text=error_text)
+        else:
+            await reply_message.reply(error_text)
+    except Exception as e:
+        logging.error(f"Error processing Gemini request for chat_id {reply_message.chat.id}: {e}")
+        error_text = "Произошла ошибка при обращении к AI. Попробуйте сбросить диалог командой /reset."
+        if placeholder_message:
+            await bot.edit_message_text(chat_id=reply_message.chat.id, message_id=placeholder_message.message_id, text=error_text)
+        else:
+            await reply_message.reply(error_text)
+
+    return False
+
+
 async def ask_in_group(message: types.Message):
     """
     Handles the /ask command with proper branching logic and context gathering.
     """
-    start_time = time.monotonic()
     # Case 1: /ask is a reply to another message in a group
     if message.chat.type in ['group', 'supergroup'] and message.reply_to_message and message.reply_to_message.text:
         original_message = message.reply_to_message
@@ -264,114 +388,23 @@ async def ask_in_group(message: types.Message):
             )
         # --- END NEW ---
 
-        # --- Start of Duplicated Logic ---
         database.add_or_update_user(user.id, user.username, user.first_name)
-        user_data = database.get_user(user.id)
 
-        # Tier Limit Check
-        if user_data and user_data['status'] == 'free':
-            today = datetime.now().date().isoformat()
-            if user_data['last_request_date'] == today and user_data['daily_requests'] >= FREE_TIER_LIMIT:
-                await message.reply("Вы достигли дневного лимита. Нажмите /status или /subscribe.")
-                return
-        
-        if not model:
-            await message.reply("К сожалению, модель AI сейчас недоступна.")
+        if not limits_service.is_allowed(user.id):
+            await message.reply("Вы достигли дневного лимита. Нажмите /status или /subscribe.")
             return
 
-        placeholder_message = None
-        full_response_text = ""
-        try:
-            placeholder_message = await original_message.reply("⏳ Собираю контекст и генерирую ответ...")
-            
-            # We don't use the regular conversation history for this, as we've built a specific context
-            chat_session = model.start_chat(history=[]) 
-            response_stream = await chat_session.send_message_async(question_text, stream=True)
-
-            async for chunk in response_stream:
-                if hasattr(chunk, 'text'):
-                    full_response_text += chunk.text
-            
-            # Sanitize the HTML before sending
-            full_response_text = sanitize_html(full_response_text)
-            
-            if not full_response_text.strip():
-                await bot.edit_message_text(
-                    chat_id=original_message.chat.id, message_id=placeholder_message.message_id,
-                    text="К сожалению, не удалось сгенерировать содержательный ответ."
-                )
-                return
-
-            # Splitting and sending logic
-            MAX_MESSAGE_LENGTH = 4096
-            first_chunk = full_response_text[:MAX_MESSAGE_LENGTH]
-            if len(full_response_text) > MAX_MESSAGE_LENGTH:
-                last_newline = first_chunk.rfind('\n')
-                if last_newline != -1:
-                    first_chunk = full_response_text[:last_newline]
-            
-            await bot.edit_message_text(
-                chat_id=original_message.chat.id,
-                message_id=placeholder_message.message_id,
-                text=first_chunk
-            )
-
-            remaining_text = full_response_text[len(first_chunk):].strip()
-            while remaining_text:
-                next_chunk = remaining_text[:MAX_MESSAGE_LENGTH]
-                if len(remaining_text) > MAX_MESSAGE_LENGTH:
-                    last_newline = next_chunk.rfind('\n')
-                    if last_newline != -1:
-                        next_chunk = remaining_text[:last_newline]
-                await original_message.reply(next_chunk)
-                remaining_text = remaining_text[len(next_chunk):].strip()
-
-            # Token counting and history update
-            if full_response_text:
-                try:
-                    usage = response_stream.usage_metadata
-                    prompt_tokens = usage.prompt_token_count
-                    completion_tokens = usage.total_token_count - prompt_tokens
-                    cost = ((prompt_tokens / 1_000_000 * GEMINI_FLASH_INPUT_PRICE_PER_MIL) +
-                            (completion_tokens / 1_000_000 * GEMINI_FLASH_OUTPUT_PRICE_PER_MIL))
-                    database.update_token_usage(prompt_tokens, completion_tokens, cost)
-                    elapsed_ms = int((time.monotonic() - start_time) * 1000)
-                    log_ai_success({
-                        "event": "ai_response_ok",
-                        "context": "group",
-                        "command": "/ask",
-                        "model": MODEL_NAME,
-                        "chat_id": original_message.chat.id,
-                        "user_id": user.id,
-                        "message_id": original_message.message_id,
-                        "prompt_tokens": prompt_tokens,
-                        "completion_tokens": completion_tokens,
-                        "cost_usd": round(cost, 6),
-                        "response_chars": len(full_response_text),
-                        "elapsed_ms": elapsed_ms,
-                    })
-                except Exception as e:
-                    logging.error(f"Failed to update token usage: {e}")
-
-                # We don't update the regular conversation history for this kind of interaction
-                # to avoid polluting the private chat context.
-                database.increment_request_count(user.id)
-
-        except genai.types.StopCandidateException as e:
-            logging.warning(f"Response for chat_id {original_message.chat.id} was blocked: {e}")
-            error_text = "Мой ответ был заблокирован из-за политики безопасности. Пожалуйста, переформулируйте ваш запрос."
-            if placeholder_message:
-                await bot.edit_message_text(chat_id=original_message.chat.id, message_id=placeholder_message.message_id, text=error_text)
-            else:
-                await original_message.reply(error_text)
-        except Exception as e:
-            logging.error(f"Error processing Gemini request for chat_id {original_message.chat.id}: {e}")
-            error_text = "Произошла ошибка при обращении к AI. Попробуйте сбросить диалог командой /reset."
-            if placeholder_message:
-                await bot.edit_message_text(chat_id=original_message.chat.id, message_id=placeholder_message.message_id, text=error_text)
-            else:
-                await original_message.reply(error_text)
-        # --- End of Duplicated Logic ---
+        await generate_and_send_reply(
+            reply_message=original_message,
+            prompt_text=question_text,
+            history=[],
+            user_id=user.id,
+            context_label="group",
+            command_label="/ask",
+            update_context=False,
+            increment_count=True,
+            placeholder_text="⏳ Собираю контекст и генерирую ответ...",
+        )
 
     # Case 2: /ask is a standalone command in a group
     elif message.chat.type in ['group', 'supergroup']:
@@ -615,7 +648,7 @@ async def send_welcome(message: types.Message):
 async def reset_conversation(message: types.Message, state: FSMContext):
     await state.clear()
     chat_id = message.chat.id
-    await context_store.clear(chat_id)
+    await context_service.clear(chat_id)
     await message.reply("Диалог сброшен.")
 
 @dp.message(Command("status"))
@@ -751,119 +784,23 @@ async def generate_response(message: types.Message, state: FSMContext):
     # --- Start of generation logic ---
     user = message.from_user
     database.add_or_update_user(user.id, user.username, user.first_name)
-    user_data = database.get_user(user.id)
 
-    # --- Tier Limit Check (applies to the user who asks, even in a group) ---
-    if user_data and user_data['status'] == 'free':
-        today = datetime.now().date().isoformat()
-        if user_data['last_request_date'] == today and user_data['daily_requests'] >= FREE_TIER_LIMIT:
-            await message.reply("Вы достигли дневного лимита. Нажмите /status, чтобы узнать подробности, или /subscribe для оформления подписки.")
-            return
-            
-    if not model:
-        await message.reply("К сожалению, модель AI сейчас недоступна. Попробуйте снова через некоторое время.")
+    if not limits_service.is_allowed(user.id):
+        await message.reply("Вы достигли дневного лимита. Нажмите /status, чтобы узнать подробности, или /subscribe для оформления подписки.")
         return
 
-    start_time = time.monotonic()
-    placeholder_message = None
-    full_response_text = ""
-    try:
-        # Using reply instead of answer provides better context in groups
-        placeholder_message = await message.reply("⏳ Генерирую ответ...")
-        
-        history = await context_store.get_history(message.chat.id)
-        chat_session = model.start_chat(history=history)
-        response_stream = await chat_session.send_message_async(message.text, stream=True)
-
-        # 1. Accumulate the full response first
-        async for chunk in response_stream:
-            if hasattr(chunk, 'text'):
-                full_response_text += chunk.text
-        
-        # Sanitize the HTML before sending
-        full_response_text = sanitize_html(full_response_text)
-
-        # 2. Check if response is empty
-        if not full_response_text.strip():
-            await bot.edit_message_text(
-                chat_id=message.chat.id, message_id=placeholder_message.message_id,
-                text="К сожалению, не удалось сгенерировать содержательный ответ."
-            )
-            return
-
-        # 3. Send the accumulated response, splitting if necessary
-        MAX_MESSAGE_LENGTH = 4096
-        
-        first_chunk = full_response_text[:MAX_MESSAGE_LENGTH]
-        if len(full_response_text) > MAX_MESSAGE_LENGTH:
-            last_newline = first_chunk.rfind('\n')
-            if last_newline != -1:
-                first_chunk = full_response_text[:last_newline]
-        
-        await bot.edit_message_text(
-            chat_id=message.chat.id,
-            message_id=placeholder_message.message_id,
-            text=first_chunk
-        )
-
-        remaining_text = full_response_text[len(first_chunk):].strip()
-        while remaining_text:
-            next_chunk = remaining_text[:MAX_MESSAGE_LENGTH]
-            if len(remaining_text) > MAX_MESSAGE_LENGTH:
-                last_newline = next_chunk.rfind('\n')
-                if last_newline != -1:
-                    next_chunk = remaining_text[:last_newline]
-            
-            await message.reply(next_chunk) # Use reply for subsequent messages too
-            remaining_text = remaining_text[len(next_chunk):].strip()
-
-        # --- Update History, Tokens and Database ---
-        if full_response_text:
-            try:
-                usage = response_stream.usage_metadata
-                prompt_tokens = usage.prompt_token_count
-                completion_tokens = usage.total_token_count - prompt_tokens
-                cost = (
-                    (prompt_tokens / 1_000_000 * GEMINI_FLASH_INPUT_PRICE_PER_MIL) +
-                    (completion_tokens / 1_000_000 * GEMINI_FLASH_OUTPUT_PRICE_PER_MIL)
-                )
-                database.update_token_usage(prompt_tokens, completion_tokens, cost)
-                elapsed_ms = int((time.monotonic() - start_time) * 1000)
-                log_ai_success({
-                    "event": "ai_response_ok",
-                    "context": message.chat.type,
-                    "command": "message",
-                    "model": MODEL_NAME,
-                    "chat_id": message.chat.id,
-                    "user_id": user.id,
-                    "message_id": message.message_id,
-                    "prompt_tokens": prompt_tokens,
-                    "completion_tokens": completion_tokens,
-                    "cost_usd": round(cost, 6),
-                    "response_chars": len(full_response_text),
-                    "elapsed_ms": elapsed_ms,
-                })
-            except Exception as e:
-                logging.error(f"Failed to update token usage: {e}")
-
-            await context_store.append(message.chat.id, 'user', message.text)
-            await context_store.append(message.chat.id, 'model', full_response_text)
-            database.increment_request_count(user.id)
-
-    except genai.types.StopCandidateException as e:
-        logging.warning(f"Response for chat_id {message.chat.id} was blocked: {e}")
-        error_text = "Мой ответ был заблокирован из-за политики безопасности. Пожалуйста, переформулируйте ваш запрос."
-        if placeholder_message:
-            await bot.edit_message_text(chat_id=message.chat.id, message_id=placeholder_message.message_id, text=error_text)
-        else:
-            await message.reply(error_text)
-    except Exception as e:
-        logging.error(f"Error processing Gemini request for chat_id {message.chat.id}: {e}")
-        error_text = "Произошла ошибка при обращении к AI. Попробуйте сбросить диалог командой /reset."
-        if placeholder_message:
-            await bot.edit_message_text(chat_id=message.chat.id, message_id=placeholder_message.message_id, text=error_text)
-        else:
-            await message.reply(error_text)
+    history = await context_service.get_history(message.chat.id)
+    await generate_and_send_reply(
+        reply_message=message,
+        prompt_text=message.text,
+        history=history,
+        user_id=user.id,
+        context_label=message.chat.type,
+        command_label="message",
+        update_context=True,
+        increment_count=True,
+        placeholder_text="⏳ Генерирую ответ...",
+    )
 
 
 # --- Main Application Runner ---

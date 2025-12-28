@@ -3,6 +3,7 @@
 ## Project Structure & Module Organization
 - `main.py` is the entry point for the Telegram bot (aiogram handlers, Gemini calls, payments).
 - `database.py` owns SQLite access and user/statistics helpers; the DB file is `bot_database.db`.
+- `services/` contains modular logic for AI integration, context storage, and limits.
 - `check_models.py` validates the configured Gemini model; `print_db_as_json.py` dumps DB tables.
 - `logs/` holds rotating log files (for example `logs/bot.log`).
 - Environment templates live in `.env.example` and `env.example`; use `.env` locally.
