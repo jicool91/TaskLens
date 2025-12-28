@@ -1,0 +1,102 @@
+import os
+import sqlite3
+import logging
+
+import database
+
+try:
+    import psycopg2
+except Exception:  # pragma: no cover
+    psycopg2 = None
+
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+
+DB_PATH = os.getenv("DB_PATH", "bot_database.db")
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+
+def fetch_all(conn, query):
+    cur = conn.cursor()
+    cur.execute(query)
+    return cur.fetchall()
+
+
+def main():
+    if not DATABASE_URL:
+        raise SystemExit("DATABASE_URL is not set")
+    if psycopg2 is None:
+        raise SystemExit("psycopg2 is not installed")
+
+    logging.info("Preparing Postgres schema...")
+    database.setup_database()
+
+    logging.info("Reading from SQLite: %s", DB_PATH)
+    sqlite_conn = sqlite3.connect(DB_PATH)
+
+    pg_conn = psycopg2.connect(DATABASE_URL)
+    pg_conn.autocommit = False
+
+    try:
+        with pg_conn.cursor() as pg:
+            # users
+            users = fetch_all(sqlite_conn, "SELECT user_id, username, username_lower, first_name, status, daily_requests, last_request_date, bonus_requests, bonus_date, subscribed_until, created_at FROM users")
+            if users:
+                pg.executemany(
+                    """
+                    INSERT INTO users (user_id, username, username_lower, first_name, status, daily_requests, last_request_date, bonus_requests, bonus_date, subscribed_until, created_at)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    ON CONFLICT (user_id) DO NOTHING
+                    """,
+                    users,
+                )
+
+            # daily_stats
+            daily = fetch_all(sqlite_conn, "SELECT date, prompt_tokens, completion_tokens, total_cost FROM daily_stats")
+            if daily:
+                pg.executemany(
+                    """
+                    INSERT INTO daily_stats (date, prompt_tokens, completion_tokens, total_cost)
+                    VALUES (%s,%s,%s,%s)
+                    ON CONFLICT (date) DO NOTHING
+                    """,
+                    daily,
+                )
+
+            # group_messages
+            group_msgs = fetch_all(sqlite_conn, "SELECT message_id, chat_id, user_id, username, message_text, timestamp FROM group_messages")
+            if group_msgs:
+                pg.executemany(
+                    """
+                    INSERT INTO group_messages (message_id, chat_id, user_id, username, message_text, timestamp)
+                    VALUES (%s,%s,%s,%s,%s,%s)
+                    ON CONFLICT (chat_id, message_id) DO NOTHING
+                    """,
+                    group_msgs,
+                )
+
+            # processed_payments
+            payments = fetch_all(sqlite_conn, "SELECT provider, payment_id, created_at FROM processed_payments")
+            if payments:
+                pg.executemany(
+                    """
+                    INSERT INTO processed_payments (provider, payment_id, created_at)
+                    VALUES (%s,%s,%s)
+                    ON CONFLICT (provider, payment_id) DO NOTHING
+                    """,
+                    payments,
+                )
+
+        pg_conn.commit()
+        logging.info("Migration complete.")
+    except Exception as e:
+        pg_conn.rollback()
+        logging.error("Migration failed: %s", e)
+        raise
+    finally:
+        sqlite_conn.close()
+        pg_conn.close()
+
+
+if __name__ == "__main__":
+    main()

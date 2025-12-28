@@ -12,6 +12,8 @@
 - Corrected bot command menu setup (removed leading "/" in BotCommand entries).
 - Added startup diagnostics around command menu setup to pinpoint failures.
 - Restarted Docker compose after fixes.
+- Added PostgreSQL support alongside SQLite and wired Docker Compose to run Postgres.
+- Added a SQLite → Postgres migration script and migrated existing data without loss.
 
 ## Key Architecture Changes
 - **Handlers split**: `handlers/user.py`, `handlers/group.py`, `handlers/payments.py`, `handlers/admin.py`, `handlers/response.py`.
@@ -23,6 +25,8 @@
 - Added `processed_payments` table for idempotent payment handling.
 - Added `username_lower` column and backfilled values for reliable case-insensitive lookup.
 - `DB_PATH` env var supported; Docker uses `/app/data/bot_database.db`.
+- Added `DATABASE_URL` support for Postgres; Docker Compose now includes a `postgres` service.
+- Migration script: `migrate_sqlite_to_postgres.py` (run in the bot container) to move data safely.
 
 ## Logging
 - Success logs are JSON via `LOG_SUCCESS` / `LOG_SUCCESS_SAMPLE_RATE`.

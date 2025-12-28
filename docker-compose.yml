@@ -1,4 +1,16 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ai_assistant_bot
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
   redis:
     image: redis:7-alpine
     ports:
@@ -19,8 +31,10 @@ services:
     environment:
       REDIS_URL: "redis://redis:6379/0"
       DB_PATH: "/app/data/bot_database.db"
+      DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/ai_assistant_bot"
     depends_on:
       - redis
+      - postgres
     restart: unless-stopped
     volumes:
       - bot_logs:/app/logs
@@ -35,3 +49,4 @@ volumes:
   redis_data:
   bot_logs:
   bot_db:
+  postgres_data:

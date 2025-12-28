@@ -1,12 +1,30 @@
-import sqlite3
 import logging
 import os
+import sqlite3
 from datetime import datetime, timedelta
 
+try:
+    import psycopg2
+    import psycopg2.extras
+except Exception:  # pragma: no cover
+    psycopg2 = None
+
 DB_NAME = os.getenv("DB_PATH", "bot_database.db")
+DATABASE_URL = os.getenv("DATABASE_URL")
+USE_POSTGRES = bool(DATABASE_URL)
+
 
 def create_connection():
-    """Create a database connection to the SQLite database."""
+    if USE_POSTGRES:
+        if psycopg2 is None:
+            logging.error("psycopg2 is not installed but DATABASE_URL is set")
+            return None
+        try:
+            return psycopg2.connect(DATABASE_URL)
+        except Exception as e:
+            logging.error(f"Error connecting to Postgres: {e}")
+            return None
+
     try:
         conn = sqlite3.connect(DB_NAME, check_same_thread=False, timeout=5)
         conn.execute("PRAGMA journal_mode=WAL;")
@@ -17,13 +35,84 @@ def create_connection():
         logging.error(f"Error connecting to database: {e}")
     return None
 
+
+def _row_to_dict(row):
+    if row is None:
+        return None
+    if isinstance(row, sqlite3.Row):
+        return dict(row)
+    return row
+
+
 def setup_database():
-    """Create the users table if it doesn't exist."""
     conn = create_connection()
-    if conn is not None:
-        try:
+    if conn is None:
+        logging.error("Error! Cannot create the database connection.")
+        return
+
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS users (
+                        user_id BIGINT PRIMARY KEY,
+                        username TEXT,
+                        username_lower TEXT,
+                        first_name TEXT,
+                        status TEXT DEFAULT 'free',
+                        daily_requests INTEGER DEFAULT 0,
+                        last_request_date DATE,
+                        bonus_requests INTEGER DEFAULT 0,
+                        bonus_date DATE,
+                        subscribed_until DATE,
+                        created_at TIMESTAMP DEFAULT NOW()
+                    );
+                    """
+                )
+                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS username_lower TEXT;")
+                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_requests INTEGER DEFAULT 0;")
+                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_date DATE;")
+                c.execute("UPDATE users SET username_lower = lower(username) WHERE username_lower IS NULL AND username IS NOT NULL;")
+
+                c.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS daily_stats (
+                        date DATE PRIMARY KEY,
+                        prompt_tokens INTEGER DEFAULT 0,
+                        completion_tokens INTEGER DEFAULT 0,
+                        total_cost DOUBLE PRECISION DEFAULT 0.0
+                    );
+                    """
+                )
+                c.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS group_messages (
+                        message_id BIGINT,
+                        chat_id BIGINT,
+                        user_id BIGINT,
+                        username TEXT,
+                        message_text TEXT,
+                        timestamp TEXT,
+                        PRIMARY KEY (chat_id, message_id)
+                    );
+                    """
+                )
+                c.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS processed_payments (
+                        provider TEXT,
+                        payment_id TEXT,
+                        created_at TIMESTAMP DEFAULT NOW(),
+                        PRIMARY KEY (provider, payment_id)
+                    );
+                    """
+                )
+            conn.commit()
+        else:
             c = conn.cursor()
-            c.execute("""
+            c.execute(
+                """
                 CREATE TABLE IF NOT EXISTS users (
                     user_id INTEGER PRIMARY KEY,
                     username TEXT,
@@ -37,8 +126,8 @@ def setup_database():
                     subscribed_until TEXT,
                     created_at TEXT DEFAULT (datetime('now', 'localtime'))
                 );
-            """)
-            # Backfill missing column for existing databases
+                """
+            )
             c.execute("PRAGMA table_info(users);")
             columns = {row[1] for row in c.fetchall()}
             if "username_lower" not in columns:
@@ -48,15 +137,18 @@ def setup_database():
             if "bonus_date" not in columns:
                 c.execute("ALTER TABLE users ADD COLUMN bonus_date TEXT;")
             c.execute("UPDATE users SET username_lower = lower(username) WHERE username_lower IS NULL AND username IS NOT NULL;")
-            c.execute("""
+            c.execute(
+                """
                 CREATE TABLE IF NOT EXISTS daily_stats (
                     date TEXT PRIMARY KEY,
                     prompt_tokens INTEGER DEFAULT 0,
                     completion_tokens INTEGER DEFAULT 0,
                     total_cost REAL DEFAULT 0.0
                 );
-            """)
-            c.execute("""
+                """
+            )
+            c.execute(
+                """
                 CREATE TABLE IF NOT EXISTS group_messages (
                     message_id INTEGER,
                     chat_id INTEGER,
@@ -66,387 +158,523 @@ def setup_database():
                     timestamp TEXT,
                     PRIMARY KEY (chat_id, message_id)
                 );
-            """)
-            c.execute("""
+                """
+            )
+            c.execute(
+                """
                 CREATE TABLE IF NOT EXISTS processed_payments (
                     provider TEXT,
                     payment_id TEXT,
                     created_at TEXT DEFAULT (datetime('now', 'localtime')),
                     PRIMARY KEY (provider, payment_id)
                 );
-            """)
+                """
+            )
             conn.commit()
-            logging.info("Database and tables are ready.")
-        except sqlite3.Error as e:
-            logging.error(f"Error creating table: {e}")
-    else:
-        logging.error("Error! Cannot create the database connection.")
+        logging.info("Database and tables are ready.")
+    except Exception as e:
+        logging.error(f"Error creating table: {e}")
+    finally:
+        conn.close()
+
 
 def update_token_usage(prompt_tokens: int, completion_tokens: int, cost: float):
-    """Adds the token usage and cost to the daily stats."""
     conn = create_connection()
-    if conn:
-        try:
+    if not conn:
+        return
+    try:
+        today = datetime.now().date()
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    """
+                    INSERT INTO daily_stats (date, prompt_tokens, completion_tokens, total_cost)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (date)
+                    DO UPDATE SET
+                        prompt_tokens = daily_stats.prompt_tokens + EXCLUDED.prompt_tokens,
+                        completion_tokens = daily_stats.completion_tokens + EXCLUDED.completion_tokens,
+                        total_cost = daily_stats.total_cost + EXCLUDED.total_cost;
+                    """,
+                    (today, prompt_tokens, completion_tokens, cost),
+                )
+            conn.commit()
+        else:
             c = conn.cursor()
-            today = datetime.now().date().isoformat()
-            
-            # Ensure a row for today exists
-            c.execute("INSERT OR IGNORE INTO daily_stats (date) VALUES (?)", (today,))
-            
-            # Increment the values
-            c.execute("""
-                UPDATE daily_stats 
-                SET prompt_tokens = prompt_tokens + ?, 
+            today_str = today.isoformat()
+            c.execute("INSERT OR IGNORE INTO daily_stats (date) VALUES (?)", (today_str,))
+            c.execute(
+                """
+                UPDATE daily_stats
+                SET prompt_tokens = prompt_tokens + ?,
                     completion_tokens = completion_tokens + ?,
                     total_cost = total_cost + ?
                 WHERE date = ?
-            """, (prompt_tokens, completion_tokens, cost, today))
-            
+                """,
+                (prompt_tokens, completion_tokens, cost, today_str),
+            )
             conn.commit()
-        except sqlite3.Error as e:
-            logging.error(f"Error updating token usage: {e}")
-        finally:
-            conn.close()
+    except Exception as e:
+        logging.error(f"Error updating token usage: {e}")
+    finally:
+        conn.close()
+
 
 def get_today_stats():
-    """Fetches today's statistics from the daily_stats table."""
     conn = create_connection()
-    stats = None
-    if conn:
-        try:
-            conn.row_factory = sqlite3.Row
-            c = conn.cursor()
-            today = datetime.now().date().isoformat()
-            c.execute("SELECT * FROM daily_stats WHERE date = ?", (today,))
-            stats = c.fetchone()
-        except sqlite3.Error as e:
-            logging.error(f"Error fetching today's stats: {e}")
-        finally:
-            conn.close()
-    return stats
+    if not conn:
+        return None
+    try:
+        today = datetime.now().date()
+        if USE_POSTGRES:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+                c.execute("SELECT * FROM daily_stats WHERE date = %s", (today,))
+                return c.fetchone()
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+        c.execute("SELECT * FROM daily_stats WHERE date = ?", (today.isoformat(),))
+        return c.fetchone()
+    except Exception as e:
+        logging.error(f"Error fetching today's stats: {e}")
+    finally:
+        conn.close()
+
 
 def get_total_users():
-    """Returns the total count of users."""
     conn = create_connection()
-    count = 0
-    if conn:
-        try:
-            c = conn.cursor()
-            c.execute("SELECT COUNT(*) FROM users")
-            count = c.fetchone()[0]
-        except sqlite3.Error as e:
-            logging.error(f"Error getting total users: {e}")
-        finally:
-            conn.close()
-    return count
+    if not conn:
+        return 0
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute("SELECT COUNT(*) FROM users")
+                return c.fetchone()[0]
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) FROM users")
+        return c.fetchone()[0]
+    except Exception as e:
+        logging.error(f"Error getting total users: {e}")
+        return 0
+    finally:
+        conn.close()
+
 
 def get_active_users_today():
-    """Returns the count of users who made at least one request today."""
     conn = create_connection()
-    count = 0
-    if conn:
-        try:
-            c = conn.cursor()
-            today = datetime.now().date().isoformat()
-            c.execute("SELECT COUNT(*) FROM users WHERE last_request_date = ?", (today,))
-            count = c.fetchone()[0]
-        except sqlite3.Error as e:
-            logging.error(f"Error getting active users today: {e}")
-        finally:
-            conn.close()
-    return count
+    if not conn:
+        return 0
+    try:
+        today = datetime.now().date()
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute("SELECT COUNT(*) FROM users WHERE last_request_date = %s", (today,))
+                return c.fetchone()[0]
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) FROM users WHERE last_request_date = ?", (today.isoformat(),))
+        return c.fetchone()[0]
+    except Exception as e:
+        logging.error(f"Error getting active users today: {e}")
+        return 0
+    finally:
+        conn.close()
+
 
 def get_active_subscriptions_count():
-    """Returns the count of users with active (paid) subscriptions."""
     conn = create_connection()
-    count = 0
-    if conn:
-        try:
-            c = conn.cursor()
-            today = datetime.now().date().isoformat()
-            c.execute("SELECT COUNT(*) FROM users WHERE status = 'paid' AND subscribed_until >= ?", (today,))
-            count = c.fetchone()[0]
-        except sqlite3.Error as e:
-            logging.error(f"Error getting active subscriptions count: {e}")
-        finally:
-            conn.close()
-    return count
+    if not conn:
+        return 0
+    try:
+        today = datetime.now().date()
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute("SELECT COUNT(*) FROM users WHERE status = 'paid' AND subscribed_until >= %s", (today,))
+                return c.fetchone()[0]
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) FROM users WHERE status = 'paid' AND subscribed_until >= ?", (today.isoformat(),))
+        return c.fetchone()[0]
+    except Exception as e:
+        logging.error(f"Error getting active subscriptions count: {e}")
+        return 0
+    finally:
+        conn.close()
+
 
 def get_new_users_today():
-    """Returns the count of users whose created_at date is today."""
     conn = create_connection()
-    count = 0
-    if conn:
-        try:
-            c = conn.cursor()
-            today = datetime.now().date().isoformat()
-            c.execute("SELECT COUNT(*) FROM users WHERE DATE(created_at) = ?", (today,))
-            count = c.fetchone()[0]
-        except sqlite3.Error as e:
-            logging.error(f"Error getting new users today: {e}")
-        finally:
-            conn.close()
-    return count
+    if not conn:
+        return 0
+    try:
+        today = datetime.now().date()
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute("SELECT COUNT(*) FROM users WHERE DATE(created_at) = %s", (today,))
+                return c.fetchone()[0]
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) FROM users WHERE DATE(created_at) = ?", (today.isoformat(),))
+        return c.fetchone()[0]
+    except Exception as e:
+        logging.error(f"Error getting new users today: {e}")
+        return 0
+    finally:
+        conn.close()
+
 
 def get_group_messages_count():
-    """Returns the total count of logged group messages."""
     conn = create_connection()
-    count = 0
-    if conn:
-        try:
-            c = conn.cursor()
-            c.execute("SELECT COUNT(*) FROM group_messages")
-            count = c.fetchone()[0]
-        except sqlite3.Error as e:
-            logging.error(f"Error getting group messages count: {e}")
-        finally:
-            conn.close()
-    return count
+    if not conn:
+        return 0
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute("SELECT COUNT(*) FROM group_messages")
+                return c.fetchone()[0]
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) FROM group_messages")
+        return c.fetchone()[0]
+    except Exception as e:
+        logging.error(f"Error getting group messages count: {e}")
+        return 0
+    finally:
+        conn.close()
+
 
 def is_payment_processed(provider: str, payment_id: str) -> bool:
-    """Checks whether a payment has already been processed."""
     conn = create_connection()
-    exists = False
-    if conn:
-        try:
-            c = conn.cursor()
-            c.execute(
-                "SELECT 1 FROM processed_payments WHERE provider = ? AND payment_id = ? LIMIT 1",
-                (provider, payment_id),
-            )
-            exists = c.fetchone() is not None
-        except sqlite3.Error as e:
-            logging.error(f"Error checking processed payment {payment_id}: {e}")
-        finally:
-            conn.close()
-    return exists
+    if not conn:
+        return False
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    "SELECT 1 FROM processed_payments WHERE provider = %s AND payment_id = %s LIMIT 1",
+                    (provider, payment_id),
+                )
+                return c.fetchone() is not None
+        c = conn.cursor()
+        c.execute(
+            "SELECT 1 FROM processed_payments WHERE provider = ? AND payment_id = ? LIMIT 1",
+            (provider, payment_id),
+        )
+        return c.fetchone() is not None
+    except Exception as e:
+        logging.error(f"Error checking processed payment {payment_id}: {e}")
+        return False
+    finally:
+        conn.close()
+
 
 def mark_payment_processed(provider: str, payment_id: str):
-    """Marks a payment as processed to avoid duplicate handling."""
     conn = create_connection()
-    if conn:
-        try:
+    if not conn:
+        return
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    "INSERT INTO processed_payments (provider, payment_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                    (provider, payment_id),
+                )
+            conn.commit()
+        else:
             c = conn.cursor()
             c.execute(
                 "INSERT OR IGNORE INTO processed_payments (provider, payment_id) VALUES (?, ?)",
                 (provider, payment_id),
             )
             conn.commit()
-        except sqlite3.Error as e:
-            logging.error(f"Error recording processed payment {payment_id}: {e}")
-        finally:
-            conn.close()
+    except Exception as e:
+        logging.error(f"Error recording processed payment {payment_id}: {e}")
+    finally:
+        conn.close()
+
 
 def add_or_update_user(user_id: int, username: str, first_name: str):
-    """Add a new user or update their username/first_name if they exist."""
     conn = create_connection()
-    if conn is not None:
-        try:
+    if conn is None:
+        return
+    try:
+        today = datetime.now().date()
+        username_lower = username.lower() if username else None
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    """
+                    INSERT INTO users (user_id, username, username_lower, first_name, last_request_date)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (user_id) DO UPDATE SET
+                        username = EXCLUDED.username,
+                        username_lower = EXCLUDED.username_lower,
+                        first_name = EXCLUDED.first_name;
+                    """,
+                    (user_id, username, username_lower, first_name, today),
+                )
+            conn.commit()
+        else:
             c = conn.cursor()
-            today = datetime.now().date().isoformat()
-            username_lower = username.lower() if username else None
-            
-            # Try to insert a new user. If user_id already exists, do nothing.
+            today_str = today.isoformat()
             c.execute(
                 "INSERT OR IGNORE INTO users (user_id, username, username_lower, first_name, last_request_date) VALUES (?, ?, ?, ?, ?)",
-                (user_id, username, username_lower, first_name, today)
+                (user_id, username, username_lower, first_name, today_str),
             )
-
-            # In case the user's name or username changed, update them.
             c.execute(
                 "UPDATE users SET username = ?, username_lower = ?, first_name = ? WHERE user_id = ?",
-                (username, username_lower, first_name, user_id)
+                (username, username_lower, first_name, user_id),
             )
-            
             conn.commit()
-        except sqlite3.Error as e:
-            logging.error(f"Error adding/updating user {user_id}: {e}")
-        finally:
-            conn.close()
+    except Exception as e:
+        logging.error(f"Error adding/updating user {user_id}: {e}")
+    finally:
+        conn.close()
+
 
 def get_user(user_id: int):
-    """Fetches a single user's data from the database."""
     conn = create_connection()
-    user_data = None
-    if conn:
-        try:
-            conn.row_factory = sqlite3.Row  # This allows accessing columns by name
-            c = conn.cursor()
-            c.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
-            user_data = c.fetchone()
-        except sqlite3.Error as e:
-            logging.error(f"Error fetching user {user_id}: {e}")
-        finally:
-            conn.close()
-    return user_data
+    if not conn:
+        return None
+    try:
+        if USE_POSTGRES:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+                c.execute("SELECT * FROM users WHERE user_id = %s", (user_id,))
+                return c.fetchone()
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+        c.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
+        return c.fetchone()
+    except Exception as e:
+        logging.error(f"Error fetching user {user_id}: {e}")
+        return None
+    finally:
+        conn.close()
 
 
 def get_user_dict(user_id: int):
-    """Fetches a single user's data as a dict."""
-    row = get_user(user_id)
-    if row is None:
-        return None
-    return dict(row)
+    return _row_to_dict(get_user(user_id))
+
 
 def find_user_by_username(username: str):
-    """Finds a user by their username (case-insensitive)."""
     conn = create_connection()
-    user_data = None
-    if conn:
-        try:
-            # Clean username if it starts with @
-            if username.startswith('@'):
-                username = username[1:]
-            username_lower = username.lower()
-            
-            conn.row_factory = sqlite3.Row
-            c = conn.cursor()
-            c.execute("SELECT * FROM users WHERE username_lower = ?", (username_lower,))
-            user_data = c.fetchone()
-        except sqlite3.Error as e:
-            logging.error(f"Error fetching user by username {username}: {e}")
-        finally:
-            conn.close()
-    return user_data
+    if not conn:
+        return None
+    try:
+        if username.startswith("@"):
+            username = username[1:]
+        username_lower = username.lower()
+        if USE_POSTGRES:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+                c.execute("SELECT * FROM users WHERE username_lower = %s", (username_lower,))
+                return c.fetchone()
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+        c.execute("SELECT * FROM users WHERE username_lower = ?", (username_lower,))
+        return c.fetchone()
+    except Exception as e:
+        logging.error(f"Error fetching user by username {username}: {e}")
+        return None
+    finally:
+        conn.close()
 
 
 def increment_request_count(user_id: int):
-    """Increments a user's daily request count, or resets it if it's a new day."""
     conn = create_connection()
-    if conn:
-        try:
+    if not conn:
+        return
+    try:
+        today = datetime.now().date()
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute("SELECT last_request_date, daily_requests FROM users WHERE user_id = %s", (user_id,))
+                row = c.fetchone()
+                if row:
+                    last_request_date, _ = row
+                    if last_request_date != today:
+                        c.execute(
+                            "UPDATE users SET daily_requests = 1, last_request_date = %s WHERE user_id = %s",
+                            (today, user_id),
+                        )
+                    else:
+                        c.execute(
+                            "UPDATE users SET daily_requests = daily_requests + 1 WHERE user_id = %s",
+                            (user_id,),
+                        )
+            conn.commit()
+        else:
             c = conn.cursor()
-            today = datetime.now().date().isoformat()
-            
-            # First, check the last request date and current count
+            today_str = today.isoformat()
             c.execute("SELECT last_request_date, daily_requests FROM users WHERE user_id = ?", (user_id,))
             result = c.fetchone()
-            
             if result:
                 last_request_date, _ = result
-                if last_request_date != today:
-                    # It's a new day, reset the counter to 1
-                    c.execute("UPDATE users SET daily_requests = 1, last_request_date = ? WHERE user_id = ?", (today, user_id))
+                if last_request_date != today_str:
+                    c.execute("UPDATE users SET daily_requests = 1, last_request_date = ? WHERE user_id = ?", (today_str, user_id))
                 else:
-                    # It's the same day, just increment the counter
                     c.execute("UPDATE users SET daily_requests = daily_requests + 1 WHERE user_id = ?", (user_id,))
                 conn.commit()
-        except sqlite3.Error as e:
-            logging.error(f"Error incrementing request count for user {user_id}: {e}")
-        finally:
-            conn.close()
+    except Exception as e:
+        logging.error(f"Error incrementing request count for user {user_id}: {e}")
+    finally:
+        conn.close()
+
+
+def update_user_subscription(user_id: int, status: str, duration_days: int = None):
+    conn = create_connection()
+    if conn is None:
+        return
+    try:
+        subscribed_until = None
+        if status == 'paid' and duration_days is not None:
+            expiry_date = datetime.now() + timedelta(days=duration_days)
+            subscribed_until = expiry_date.date()
+        elif status == 'free':
+            subscribed_until = None
+
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    "UPDATE users SET status = %s, subscribed_until = %s WHERE user_id = %s",
+                    (status, subscribed_until, user_id),
+                )
+            conn.commit()
+        else:
+            c = conn.cursor()
+            sub_val = subscribed_until.isoformat() if subscribed_until else None
+            c.execute(
+                "UPDATE users SET status = ?, subscribed_until = ? WHERE user_id = ?",
+                (status, sub_val, user_id),
+            )
+            conn.commit()
+        logging.info(f"User {user_id} subscription updated to '{status}', expires: {subscribed_until}")
+    except Exception as e:
+        logging.error(f"Error updating subscription for user {user_id}: {e}")
+    finally:
+        conn.close()
+
 
 def apply_daily_bonus(user_id: int, bonus_requests: int) -> bool:
-    """Applies a one-time daily bonus request count. Returns True if applied."""
     conn = create_connection()
-    if conn:
-        try:
+    if not conn:
+        return False
+    try:
+        today = datetime.now().date()
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute("SELECT bonus_date FROM users WHERE user_id = %s", (user_id,))
+                row = c.fetchone()
+                if row and row[0] == today:
+                    return False
+                c.execute(
+                    "UPDATE users SET bonus_requests = %s, bonus_date = %s WHERE user_id = %s",
+                    (bonus_requests, today, user_id),
+                )
+            conn.commit()
+            return True
+        else:
             c = conn.cursor()
-            today = datetime.now().date().isoformat()
+            today_str = today.isoformat()
             c.execute("SELECT bonus_date FROM users WHERE user_id = ?", (user_id,))
             row = c.fetchone()
-            if row and row[0] == today:
+            if row and row[0] == today_str:
                 return False
             c.execute(
                 "UPDATE users SET bonus_requests = ?, bonus_date = ? WHERE user_id = ?",
-                (bonus_requests, today, user_id),
+                (bonus_requests, today_str, user_id),
             )
             conn.commit()
             return True
-        except sqlite3.Error as e:
-            logging.error(f"Error applying daily bonus for user {user_id}: {e}")
-        finally:
-            conn.close()
-    return False
-def update_user_subscription(user_id: int, status: str, duration_days: int = None):
-    """
-    Updates a user's subscription status and optionally sets the subscription expiry date.
-    
-    Args:
-        user_id (int): The ID of the user.
-        status (str): The new status ('free', 'paid').
-        duration_days (int, optional): Number of days for the subscription if status is 'paid'.
-                                      If None, the subscribed_until date will be set to NULL for 'free' or remain unchanged for 'paid'.
-    """
-    conn = create_connection()
-    if conn is not None:
-        try:
-            c = conn.cursor()
-            subscribed_until = None
-            if status == 'paid' and duration_days is not None:
-                expiry_date = datetime.now() + timedelta(days=duration_days)
-                subscribed_until = expiry_date.date().isoformat()
-            
-            # If setting to 'free', clear subscribed_until
-            elif status == 'free':
-                subscribed_until = None
+    except Exception as e:
+        logging.error(f"Error applying daily bonus for user {user_id}: {e}")
+        return False
+    finally:
+        conn.close()
 
-            c.execute("UPDATE users SET status = ?, subscribed_until = ? WHERE user_id = ?",
-                      (status, subscribed_until, user_id))
-            conn.commit()
-            logging.info(f"User {user_id} subscription updated to '{status}', expires: {subscribed_until}")
-        except sqlite3.Error as e:
-            logging.error(f"Error updating subscription for user {user_id}: {e}")
-        finally:
-            conn.close()
 
 def log_group_message(message_id: int, chat_id: int, user_id: int, username: str, message_text: str, timestamp: str):
-    """Logs a message from a group chat into the database."""
     conn = create_connection()
-    if conn:
-        try:
+    if not conn:
+        return
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    """
+                    INSERT INTO group_messages (message_id, chat_id, user_id, username, message_text, timestamp)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (chat_id, message_id) DO NOTHING
+                    """,
+                    (message_id, chat_id, user_id, username, message_text, timestamp),
+                )
+            conn.commit()
+        else:
             c = conn.cursor()
-            c.execute("""
+            c.execute(
+                """
                 INSERT OR IGNORE INTO group_messages (message_id, chat_id, user_id, username, message_text, timestamp)
                 VALUES (?, ?, ?, ?, ?, ?)
-            """, (message_id, chat_id, user_id, username, message_text, timestamp))
+                """,
+                (message_id, chat_id, user_id, username, message_text, timestamp),
+            )
             conn.commit()
-        except sqlite3.Error as e:
-            logging.debug(f"Error logging group message: {e}")
-        finally:
-            conn.close()
+    except Exception as e:
+        logging.debug(f"Error logging group message: {e}")
+    finally:
+        conn.close()
+
 
 def get_contextual_messages(chat_id: int, message_id: int, limit: int = 5):
-    """
-    Retrieves the last N messages from a group chat before a specific message.
-    """
     conn = create_connection()
-    messages = []
-    if conn:
-        try:
-            conn.row_factory = sqlite3.Row
-            c = conn.cursor()
-            # Select the last N messages (including the target message)
-            c.execute("""
-                SELECT * FROM group_messages 
-                WHERE chat_id = ? AND message_id <= ? 
-                ORDER BY message_id DESC 
-                LIMIT ?
-            """, (chat_id, message_id, limit))
-            messages = c.fetchall()
-            # The messages are fetched in descending order, so we reverse them
-            # to get the correct chronological order for the AI prompt.
-            messages.reverse()
-        except sqlite3.Error as e:
-            logging.error(f"Error fetching contextual messages: {e}")
-        finally:
-            conn.close()
-    return messages
+    if not conn:
+        return []
+    try:
+        if USE_POSTGRES:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+                c.execute(
+                    """
+                    SELECT * FROM group_messages
+                    WHERE chat_id = %s AND message_id <= %s
+                    ORDER BY message_id DESC
+                    LIMIT %s
+                    """,
+                    (chat_id, message_id, limit),
+                )
+                messages = c.fetchall()
+                messages.reverse()
+                return messages
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+        c.execute(
+            """
+            SELECT * FROM group_messages
+            WHERE chat_id = ? AND message_id <= ?
+            ORDER BY message_id DESC
+            LIMIT ?
+            """,
+            (chat_id, message_id, limit),
+        )
+        messages = c.fetchall()
+        messages.reverse()
+        return messages
+    except Exception as e:
+        logging.error(f"Error fetching contextual messages: {e}")
+        return []
+    finally:
+        conn.close()
 
 
 def get_message_by_id(chat_id: int, message_id: int):
-    """Fetches a single message's text from the database by its ID."""
     conn = create_connection()
-    message_text = None
-    if conn:
-        try:
-            c = conn.cursor()
-            c.execute("SELECT message_text FROM group_messages WHERE chat_id = ? AND message_id = ?", (chat_id, message_id))
-            row = c.fetchone()
-            if row:
-                message_text = row[0]
-        except sqlite3.Error as e:
-            logging.error(f"Error fetching message {message_id}: {e}")
-        finally:
-            conn.close()
-    return message_text
+    if not conn:
+        return None
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute("SELECT message_text FROM group_messages WHERE chat_id = %s AND message_id = %s", (chat_id, message_id))
+                row = c.fetchone()
+                return row[0] if row else None
+        c = conn.cursor()
+        c.execute("SELECT message_text FROM group_messages WHERE chat_id = ? AND message_id = ?", (chat_id, message_id))
+        row = c.fetchone()
+        return row[0] if row else None
+    except Exception as e:
+        logging.error(f"Error fetching message {message_id}: {e}")
+        return None
+    finally:
+        conn.close()
