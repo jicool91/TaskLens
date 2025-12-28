@@ -32,9 +32,7 @@ def create_connection():
             return None
         try:
             pool = _get_pg_pool()
-            conn = pool.getconn()
-            setattr(conn, "_from_pool", True)
-            return conn
+            return pool.getconn()
         except Exception as e:
             logging.error(f"Error connecting to Postgres: {e}")
             return None
@@ -53,9 +51,9 @@ def create_connection():
 def close_connection(conn) -> None:
     if conn is None:
         return
-    if USE_POSTGRES and getattr(conn, "_from_pool", False):
+    if USE_POSTGRES and _pg_pool is not None:
         try:
-            _get_pg_pool().putconn(conn)
+            _pg_pool.putconn(conn)
             return
         except Exception as e:
             logging.warning(f"Error returning connection to pool: {e}")
