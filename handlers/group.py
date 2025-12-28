@@ -2,7 +2,7 @@ from aiogram.filters import Command
 
 import database
 from handlers.response import generate_and_send_reply
-from utils.messages import limit_reached_text
+from utils.messages import limit_reached_text, group_only_command_text, group_ask_placeholder_text
 
 
 def register_group_handlers(dp, bot, ai_service, context_service, limits_service, ask_command_question: str, get_ai_service):
@@ -59,10 +59,10 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
                 command_label="/ask",
                 update_context=False,
                 increment_count=True,
-                placeholder_text="⏳ Собираю контекст и генерирую ответ...",
+                placeholder_text=group_ask_placeholder_text(),
             )
 
         elif message.chat.type in ["group", "supergroup"]:
             await message.reply(ask_command_question)
         else:
-            await message.reply("Эта команда предназначена для групповых чатов. В личных сообщениях просто пишите свой вопрос.")
+            await message.reply(group_only_command_text())

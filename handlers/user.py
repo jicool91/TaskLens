@@ -13,6 +13,19 @@ from utils.messages import (
     translate_group_only_text,
     bonus_applied_text,
     bonus_already_text,
+    reset_done_text,
+    cancel_done_text,
+    translate_reply_required_text,
+    translate_empty_text,
+    ai_unavailable_text,
+    translate_error_text,
+    welcome_text,
+    subscription_expired_text,
+    status_free_text,
+    status_paid_text,
+    bonus_line_text,
+    translate_placeholder_text,
+    reply_placeholder_text,
 )
 
 
@@ -36,26 +49,20 @@ def register_user_handlers(
     @dp.message(CommandStart())
     async def send_welcome(message):
         database.add_or_update_user(message.from_user.id, message.from_user.username, message.from_user.first_name)
-        welcome_text = (
-            "Привет! 👋\n\n"
-            "Я — ваш персональный AI-ассистент.\n\n"
-            "Вы можете общаться со мной на любую тему — <b>просто задайте вопрос прямо здесь, в чате.</b>\n\n"
-            "А для управления подпиской или сброса диалога используйте команды в 'Меню' ↙️"
-        )
-        await message.reply(welcome_text)
+        await message.reply(welcome_text())
 
     @dp.message(Command("reset"))
     async def reset_conversation(message, state):
         await state.clear()
         chat_id = message.chat.id
         await context_service.clear(chat_id)
-        await message.reply("Диалог сброшен.")
+        await message.reply(reset_done_text())
 
     @dp.message(Command("cancel"))
     async def cancel_state(message, state):
         logging.info("Cancel state requested by user_id=%s", message.from_user.id)
         await state.clear()
-        await message.reply("Текущее действие отменено.")
+        await message.reply(cancel_done_text())
 
     @dp.message(Command("status"))
     async def show_status(message):
@@ -73,23 +80,16 @@ def register_user_handlers(
             limit = limits_service.get_limit_for_status(user_data["status"])
             effective_limit = limits_service.get_effective_limit(user_data)
             bonus_today = effective_limit - limit
-            status_message = (
-                f"👤 <b>Ваш статус: Бесплатный</b>\n"
-                f"Использовано сегодня: <b>{requests_today} из {effective_limit}</b> запросов."
-            )
+            status_message = status_free_text(requests_today, effective_limit)
             if user_data["status"] == "paid" and user_data["subscribed_until"]:
                 expiry_date = datetime.fromisoformat(user_data["subscribed_until"]).date()
                 remaining_days = (expiry_date - today).days
                 if remaining_days >= 0:
-                    status_message = (
-                        "✨ <b>Ваш статус: Подписка активна</b>\n"
-                        f"Действует до: <b>{expiry_date.isoformat()}</b> (осталось {remaining_days} дн.)\n"
-                        f"Лимит: <b>{effective_limit}</b> запросов в день."
-                    )
+                    status_message = status_paid_text(expiry_date.isoformat(), remaining_days, effective_limit)
                 else:
-                    status_message = "Срок вашей подписки истек."
+                    status_message = subscription_expired_text()
             if bonus_today > 0:
-                status_message += f"\n🎁 Бонус на сегодня: <b>+{bonus_today}</b> запросов."
+                status_message += bonus_line_text(bonus_today)
             await message.answer(status_message)
 
     @dp.message(Command("translate"))
@@ -99,14 +99,14 @@ def register_user_handlers(
             return
 
         if not message.reply_to_message or not message.reply_to_message.text:
-            await message.reply("Чтобы перевести, используйте эту команду в ответ на сообщение.")
+            await message.reply(translate_reply_required_text())
             return
 
         original_message = message.reply_to_message
         original_text = original_message.text
 
         if not original_text.strip():
-            await message.reply("Не могу перевести пустое сообщение.")
+            await message.reply(translate_empty_text())
             return
 
         prompt = (
@@ -121,26 +121,26 @@ def register_user_handlers(
         try:
             selected_ai_service = _resolve_ai_service(message.from_user)
             if not selected_ai_service.is_ready():
-                await message.reply("К сожалению, модель AI сейчас недоступна.")
+                await message.reply(ai_unavailable_text())
                 return
 
-            await generate_and_send_reply(
-                bot=bot,
-                ai_service=selected_ai_service,
-                context_service=context_service,
-                reply_message=original_message,
-                prompt_text=prompt,
-                history=[],
-                user_id=message.from_user.id,
-                context_label="group",
-                command_label="/translate",
-                update_context=False,
-                increment_count=True,
-                placeholder_text="⏳ Перевожу на английский...",
-            )
+        await generate_and_send_reply(
+            bot=bot,
+            ai_service=selected_ai_service,
+            context_service=context_service,
+            reply_message=original_message,
+            prompt_text=prompt,
+            history=[],
+            user_id=message.from_user.id,
+            context_label="group",
+            command_label="/translate",
+            update_context=False,
+            increment_count=True,
+            placeholder_text=translate_placeholder_text(),
+        )
         except Exception as e:
             logging.error(f"Error during /translate command for message {original_message.message_id}: {e}")
-            await message.reply("Произошла ошибка во время перевода.")
+            await message.reply(translate_error_text())
 
     @dp.message(F.text & ~F.text.startswith("/"))
     async def generate_response(message, state):
@@ -208,7 +208,7 @@ def register_user_handlers(
             command_label="message",
             update_context=True,
             increment_count=True,
-            placeholder_text="⏳ Генерирую ответ...",
+            placeholder_text=reply_placeholder_text(),
         )
 
     @dp.callback_query(lambda c: c.data == "bonus_requests")

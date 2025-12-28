@@ -8,7 +8,13 @@ from utils.logging_utils import log_ai_success
 from utils.text import sanitize_html
 import config
 from utils.keyboards import build_subscribe_keyboard
-from utils.messages import free_models_exhausted_text
+from utils.messages import (
+    free_models_exhausted_text,
+    ai_unavailable_text,
+    ai_empty_response_text,
+    ai_blocked_text,
+    ai_error_text,
+)
 
 
 async def generate_and_send_reply(
@@ -26,12 +32,12 @@ async def generate_and_send_reply(
     placeholder_text: str,
 ):
     if not ai_service.is_ready():
-        await reply_message.reply("К сожалению, модель AI сейчас недоступна.")
+        await reply_message.reply(ai_unavailable_text())
         return False
 
     chat_session = ai_service.start_chat(history=history)
     if chat_session is None:
-        await reply_message.reply("К сожалению, модель AI сейчас недоступна.")
+        await reply_message.reply(ai_unavailable_text())
         return False
 
     start_time = time.monotonic()
@@ -50,7 +56,7 @@ async def generate_and_send_reply(
             await bot.edit_message_text(
                 chat_id=reply_message.chat.id,
                 message_id=placeholder_message.message_id,
-                text="К сожалению, не удалось сгенерировать содержательный ответ.",
+                text=ai_empty_response_text(),
             )
             return False
 
@@ -122,11 +128,11 @@ async def generate_and_send_reply(
 
     except genai.types.StopCandidateException as e:
         logging.warning(f"Response for chat_id {reply_message.chat.id} was blocked: {e}")
-        error_text = "Мой ответ был заблокирован из-за политики безопасности. Пожалуйста, переформулируйте ваш запрос."
+        error_text = ai_blocked_text()
         if placeholder_message:
             await bot.edit_message_text(chat_id=reply_message.chat.id, message_id=placeholder_message.message_id, text=error_text)
         else:
-            await reply_message.reply(error_text)
+            await reply_message.reply(ai_blocked_text())
     except OpenRouterError as e:
         if "FREE_MODELS_EXHAUSTED" in (e.body or ""):
             if placeholder_message:
@@ -143,14 +149,14 @@ async def generate_and_send_reply(
                 )
         else:
             logging.error(f"OpenRouter error for chat_id {reply_message.chat.id}: {e.status} {e.body}")
-            error_text = "Произошла ошибка при обращении к AI. Попробуйте позже или оформите подписку."
+            error_text = ai_error_text()
             if placeholder_message:
                 await bot.edit_message_text(chat_id=reply_message.chat.id, message_id=placeholder_message.message_id, text=error_text)
             else:
                 await reply_message.reply(error_text)
     except Exception as e:
         logging.error(f"Error processing Gemini request for chat_id {reply_message.chat.id}: {e}")
-        error_text = "Произошла ошибка при обращении к AI. Попробуйте сбросить диалог командой /reset."
+        error_text = ai_error_text()
         if placeholder_message:
             await bot.edit_message_text(chat_id=reply_message.chat.id, message_id=placeholder_message.message_id, text=error_text)
         else:

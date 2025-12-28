@@ -23,3 +23,246 @@ def bonus_applied_text(bonus: int) -> str:
 
 def bonus_already_text() -> str:
     return "Бонус на сегодня уже был получен."
+
+
+def reset_done_text() -> str:
+    return "Диалог сброшен."
+
+
+def cancel_done_text() -> str:
+    return "Текущее действие отменено."
+
+
+def translate_reply_required_text() -> str:
+    return "Чтобы перевести, используйте эту команду в ответ на сообщение."
+
+
+def translate_empty_text() -> str:
+    return "Не могу перевести пустое сообщение."
+
+
+def ai_unavailable_text() -> str:
+    return "К сожалению, модель AI сейчас недоступна."
+
+
+def translate_error_text() -> str:
+    return "Произошла ошибка во время перевода."
+
+
+def group_only_command_text() -> str:
+    return "Эта команда предназначена для групповых чатов. В личных сообщениях просто пишите свой вопрос."
+
+
+def admin_prompt_identifier_text() -> str:
+    return "Введите `user_id` или `username`:"
+
+
+def admin_prompt_days_text() -> str:
+    return "На сколько дней выдать подписку:"
+
+
+def admin_user_not_found_text(identifier: str) -> str:
+    return f"Пользователь '{identifier}' не найден."
+
+
+def admin_grant_success_text(identifier: str, user_id: int, days: int) -> str:
+    return f"✅ Пользователю {identifier} (ID: {user_id}) выдана подписка на {days} дней."
+
+
+def admin_invalid_days_text() -> str:
+    return "Это не число. Введите количество дней."
+
+
+def payment_choose_method_text() -> str:
+    return "Выберите способ оплаты:"
+
+
+def payment_delete_failed_text() -> str:
+    return "Не удалось удалить сообщение."
+
+
+def payment_yookassa_choose_text() -> str:
+    return "Выберите тариф ЮKassa:"
+
+
+def payment_yookassa_stub_text() -> str:
+    return "Эта функция скоро будет доступна!"
+
+
+def payment_crypto_choose_text() -> str:
+    return "Выберите тарифный план:"
+
+
+def payment_stars_choose_text() -> str:
+    return "Выберите тариф Telegram Stars:"
+
+
+def payment_invalid_selection_text() -> str:
+    return "Invalid selection."
+
+
+def payment_stars_invoice_text(days: int, amount: int) -> str:
+    return f"Подписка на {days} дней за {amount} Telegram звезд. Нажмите кнопку ниже, чтобы оплатить:"
+
+
+def payment_invoice_failed_text() -> str:
+    return "Не удалось создать счет. Попробуйте позже."
+
+
+def payment_already_processed_text() -> str:
+    return "Платеж уже был обработан ранее. Спасибо!"
+
+
+def payment_stars_success_text(days: int) -> str:
+    return f"✅ Оплата звездами прошла успешно! Вам выдана подписка на {days} дней."
+
+
+def payment_processing_error_text() -> str:
+    return "Произошла ошибка при обработке вашего платежа. Обратитесь в поддержку."
+
+
+def payment_invoice_created_text(amount: str, currency: str) -> str:
+    return f"Счет на {amount} {currency} создан."
+
+
+def payment_check_already_text() -> str:
+    return "Этот платеж уже обработан."
+
+
+def payment_crypto_success_text(days: int) -> str:
+    return f"✅ Оплата прошла успешно! Вам выдана подписка на {days} дней."
+
+
+def payment_status_updated_text(until_date: str) -> str:
+    return f"Ваш статус обновлен. Подписка действует до {until_date}."
+
+
+def payment_not_found_text() -> str:
+    return (
+        "❌ Платёж не найден.\n"
+        "Убедитесь, что транзакция завершена, и попробуйте проверить снова через пару минут.\n"
+        "Если проблема сохранится, обратитесь в поддержку."
+    )
+
+
+def btn_yookassa_text() -> str:
+    return "💳 ЮKassa"
+
+
+def btn_stars_text() -> str:
+    return "⭐ Telegram Stars"
+
+
+def btn_cancel_text() -> str:
+    return "❌ Отмена"
+
+
+def btn_back_text() -> str:
+    return "⬅️ Назад"
+
+
+def btn_pay_text() -> str:
+    return "🔗 Оплатить"
+
+
+def btn_check_payment_text() -> str:
+    return "✅ Проверить оплату"
+
+
+def btn_delete_text() -> str:
+    return "❌ Закрыть"
+
+
+def btn_bonus_text(bonus: int) -> str:
+    return f"🎁 Добавить +{bonus} запросов на сегодня"
+
+
+def plan_yookassa_week_text() -> str:
+    return "1 неделя - 99Р"
+
+
+def plan_yookassa_month_text() -> str:
+    return "1 месяц - 299Р"
+
+
+def plan_crypto_month_text() -> str:
+    return "1 месяц - 3 USDT"
+
+
+def plan_stars_week_text() -> str:
+    return "1 неделя - 49 звезд"
+
+
+def plan_stars_month_text() -> str:
+    return "1 месяц - 199 звезд"
+
+
+def admin_stats_text(stats: dict) -> str:
+    return (
+        "📊 <b>Статистика бота</b>\n\n"
+        f"👥 Всего пользователей: <b>{stats['total_users']}</b>\n"
+        f"🌱 Новых сегодня: <b>{stats['new_users_today']}</b>\n"
+        f"🚶 Активных сегодня: <b>{stats['active_today']}</b>\n"
+        f"💎 Активных подписок: <b>{stats['active_subscriptions']}</b>\n\n"
+        f"💬 Сообщений в группах (всего): <b>{stats['group_messages_total']}</b>\n\n"
+        "<b>— Расходы за сегодня —</b>\n"
+        f"📈 Входные токены: <b>{stats['prompt_tokens_today']:,}</b>\n"
+        f"📉 Выходные токены: <b>{stats['completion_tokens_today']:,}</b>\n"
+        f"💰 Примерная стоимость: <b>${stats['cost_today']:.4f}</b>"
+    )
+
+
+def ai_empty_response_text() -> str:
+    return "К сожалению, не удалось сгенерировать содержательный ответ."
+
+
+def ai_blocked_text() -> str:
+    return "Мой ответ был заблокирован из-за политики безопасности. Пожалуйста, переформулируйте ваш запрос."
+
+
+def ai_error_text() -> str:
+    return "Произошла ошибка при обращении к AI. Попробуйте сбросить диалог командой /reset."
+
+
+def welcome_text() -> str:
+    return (
+        "Привет! 👋\n\n"
+        "Я — ваш персональный AI-ассистент.\n\n"
+        "Вы можете общаться со мной на любую тему — <b>просто задайте вопрос прямо здесь, в чате.</b>\n\n"
+        "А для управления подпиской или сброса диалога используйте команды в 'Меню' ↙️"
+    )
+
+
+def subscription_expired_text() -> str:
+    return "Срок вашей подписки истек."
+
+
+def status_free_text(requests_today: int, limit: int) -> str:
+    return (
+        f"👤 <b>Ваш статус: Бесплатный</b>\n"
+        f"Использовано сегодня: <b>{requests_today} из {limit}</b> запросов."
+    )
+
+
+def status_paid_text(expiry_iso: str, remaining_days: int, limit: int) -> str:
+    return (
+        "✨ <b>Ваш статус: Подписка активна</b>\n"
+        f"Действует до: <b>{expiry_iso}</b> (осталось {remaining_days} дн.)\n"
+        f"Лимит: <b>{limit}</b> запросов в день."
+    )
+
+
+def bonus_line_text(bonus: int) -> str:
+    return f"\n🎁 Бонус на сегодня: <b>+{bonus}</b> запросов."
+
+
+def translate_placeholder_text() -> str:
+    return "⏳ Перевожу на английский..."
+
+
+def reply_placeholder_text() -> str:
+    return "⏳ Генерирую ответ..."
+
+
+def group_ask_placeholder_text() -> str:
+    return "⏳ Собираю контекст и генерирую ответ..."
