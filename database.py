@@ -7,13 +7,15 @@ DB_NAME = os.getenv("DB_PATH", "bot_database.db")
 
 def create_connection():
     """Create a database connection to the SQLite database."""
-    conn = None
     try:
-        conn = sqlite3.connect(DB_NAME, check_same_thread=False)
+        conn = sqlite3.connect(DB_NAME, check_same_thread=False, timeout=5)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=5000;")
         return conn
     except sqlite3.Error as e:
         logging.error(f"Error connecting to database: {e}")
-    return conn
+    return None
 
 def setup_database():
     """Create the users table if it doesn't exist."""
@@ -77,8 +79,6 @@ def setup_database():
             logging.info("Database and tables are ready.")
         except sqlite3.Error as e:
             logging.error(f"Error creating table: {e}")
-        finally:
-            conn.close()
     else:
         logging.error("Error! Cannot create the database connection.")
 

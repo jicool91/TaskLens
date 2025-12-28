@@ -8,6 +8,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import BotCommand
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.redis import RedisStorage
 from aiocryptopay import AioCryptoPay, Networks
 
 import database
@@ -51,7 +52,10 @@ root_logger.addHandler(console_handler)
 config.validate_env()
 
 # --- Bot and Services Initialization ---
-storage = MemoryStorage()
+if config.REDIS_URL:
+    storage = RedisStorage.from_url(config.REDIS_URL)
+else:
+    storage = MemoryStorage()
 bot = Bot(
     token=config.TELEGRAM_BOT_TOKEN,
     default=DefaultBotProperties(parse_mode=ParseMode.HTML)

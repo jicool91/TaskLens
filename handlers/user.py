@@ -7,7 +7,6 @@ from aiogram.filters import Command, CommandStart
 import database
 import config
 from handlers.response import generate_and_send_reply
-from utils.text import sanitize_html
 from utils.messages import (
     limit_reached_text,
     state_active_text,
@@ -125,28 +124,23 @@ def register_user_handlers(
                 await message.reply("К сожалению, модель AI сейчас недоступна.")
                 return
 
-            placeholder = await original_message.reply("⏳ Перевожу на английский...")
-
-            chat_session = selected_ai_service.start_chat(history=[])
-            if chat_session is None:
-                await placeholder.edit_text("К сожалению, модель AI сейчас недоступна.")
-                return
-
-            response = await chat_session.send_message_async(prompt)
-            translated_text = sanitize_html(response.text)
-
-            if not translated_text.strip():
-                await placeholder.edit_text("Не удалось получить перевод.")
-                return
-
-            await placeholder.edit_text(translated_text)
-
+            await generate_and_send_reply(
+                bot=bot,
+                ai_service=selected_ai_service,
+                context_service=context_service,
+                reply_message=original_message,
+                prompt_text=prompt,
+                history=[],
+                user_id=message.from_user.id,
+                context_label="group",
+                command_label="/translate",
+                update_context=False,
+                increment_count=True,
+                placeholder_text="⏳ Перевожу на английский...",
+            )
         except Exception as e:
             logging.error(f"Error during /translate command for message {original_message.message_id}: {e}")
-            if placeholder:
-                await placeholder.edit_text("Произошла ошибка во время перевода.")
-            else:
-                await message.reply("Произошла ошибка во время перевода.")
+            await message.reply("Произошла ошибка во время перевода.")
 
     @dp.message(F.text & ~F.text.startswith("/"))
     async def generate_response(message, state):
