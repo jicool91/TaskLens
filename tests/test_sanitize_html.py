@@ -17,6 +17,23 @@ class SanitizeHtmlTests(unittest.TestCase):
         self.assertNotIn("<script>", sanitized)
         self.assertIn("Title", sanitized)
 
+    def test_code_blocks_and_inline_code(self):
+        text = """Here is code:
+```python
+print("<tag>")
+```
+And `inline` code."""
+        sanitized = sanitize_html(text)
+        self.assertIn("<pre><code>", sanitized)
+        self.assertIn("&lt;tag&gt;", sanitized)
+        self.assertIn("<code>inline</code>", sanitized)
+
+    def test_list_markers(self):
+        text = "* item one\n- item two"
+        sanitized = sanitize_html(text)
+        self.assertIn("• item one", sanitized)
+        self.assertIn("• item two", sanitized)
+
 
 if __name__ == "__main__":
     unittest.main()

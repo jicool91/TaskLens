@@ -23,6 +23,7 @@
 - Docker dev (bot + Redis, live code): `docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build`.
 - Docker prod-like (no bind mount): `docker compose -f docker-compose.yml up --build`.
 - Admin metrics: `/admin_stats` shows user totals, token costs, and total logged group messages.
+- Tests: `venv/bin/python -m unittest discover -s tests`.
 
 ## Coding Style & Naming Conventions
 - Python 3.12+ syntax, 4‑space indentation, keep functions small and focused.
