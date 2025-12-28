@@ -4,6 +4,8 @@
 - `main.py` is the entry point for the Telegram bot (aiogram handlers, Gemini calls, payments).
 - `database.py` owns SQLite access and user/statistics helpers; the DB file is `bot_database.db`.
 - `services/` contains modular logic for AI integration, context storage, limits, payments, and admin stats.
+- `handlers/` contains Telegram command/callback handlers split by domain (user/group/admin/payments).
+- `utils/` contains shared helpers (text sanitization, structured logging).
 - `check_models.py` validates the configured Gemini model; `print_db_as_json.py` dumps DB tables.
 - `logs/` holds rotating log files (for example `logs/bot.log`).
 - Environment templates live in `.env.example` and `env.example`; use `.env` locally.

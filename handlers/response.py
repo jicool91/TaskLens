@@ -1,0 +1,124 @@
+import logging
+import time
+
+import google.generativeai as genai
+
+import database
+from utils.logging_utils import log_ai_success
+from utils.text import sanitize_html
+
+
+async def generate_and_send_reply(
+    bot,
+    ai_service,
+    context_service,
+    reply_message,
+    prompt_text: str,
+    history: list,
+    user_id: int,
+    context_label: str,
+    command_label: str,
+    update_context: bool,
+    increment_count: bool,
+    placeholder_text: str,
+):
+    if not ai_service.is_ready():
+        await reply_message.reply("К сожалению, модель AI сейчас недоступна.")
+        return False
+
+    chat_session = ai_service.start_chat(history=history)
+    if chat_session is None:
+        await reply_message.reply("К сожалению, модель AI сейчас недоступна.")
+        return False
+
+    start_time = time.monotonic()
+    placeholder_message = None
+    full_response_text = ""
+    try:
+        placeholder_message = await reply_message.reply(placeholder_text)
+
+        response_stream = await chat_session.send_message_async(prompt_text, stream=True)
+        async for chunk in response_stream:
+            if hasattr(chunk, "text"):
+                full_response_text += chunk.text
+
+        full_response_text = sanitize_html(full_response_text)
+        if not full_response_text.strip():
+            await bot.edit_message_text(
+                chat_id=reply_message.chat.id,
+                message_id=placeholder_message.message_id,
+                text="К сожалению, не удалось сгенерировать содержательный ответ.",
+            )
+            return False
+
+        max_len = 4096
+        first_chunk = full_response_text[:max_len]
+        if len(full_response_text) > max_len:
+            last_newline = first_chunk.rfind("\n")
+            if last_newline != -1:
+                first_chunk = full_response_text[:last_newline]
+
+        await bot.edit_message_text(
+            chat_id=reply_message.chat.id,
+            message_id=placeholder_message.message_id,
+            text=first_chunk,
+        )
+
+        remaining_text = full_response_text[len(first_chunk):].strip()
+        while remaining_text:
+            next_chunk = remaining_text[:max_len]
+            if len(remaining_text) > max_len:
+                last_newline = next_chunk.rfind("\n")
+                if last_newline != -1:
+                    next_chunk = remaining_text[:last_newline]
+            await reply_message.reply(next_chunk)
+            remaining_text = remaining_text[len(next_chunk):].strip()
+
+        if full_response_text:
+            try:
+                usage = response_stream.usage_metadata
+                prompt_tokens, completion_tokens, cost = ai_service.compute_usage(usage)
+                database.update_token_usage(prompt_tokens, completion_tokens, cost)
+                elapsed_ms = int((time.monotonic() - start_time) * 1000)
+                log_ai_success({
+                    "event": "ai_response_ok",
+                    "context": context_label,
+                    "command": command_label,
+                    "model": ai_service.model_name,
+                    "chat_id": reply_message.chat.id,
+                    "user_id": user_id,
+                    "message_id": reply_message.message_id,
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "cost_usd": round(cost, 6),
+                    "response_chars": len(full_response_text),
+                    "elapsed_ms": elapsed_ms,
+                })
+            except Exception as e:
+                logging.error(f"Failed to update token usage: {e}")
+
+            if update_context:
+                await context_service.append(reply_message.chat.id, "user", prompt_text)
+                await context_service.append(reply_message.chat.id, "model", full_response_text)
+
+            if increment_count:
+                database.increment_request_count(user_id)
+
+        return True
+
+    except genai.types.StopCandidateException as e:
+        logging.warning(f"Response for chat_id {reply_message.chat.id} was blocked: {e}")
+        error_text = "Мой ответ был заблокирован из-за политики безопасности. Пожалуйста, переформулируйте ваш запрос."
+        if placeholder_message:
+            await bot.edit_message_text(chat_id=reply_message.chat.id, message_id=placeholder_message.message_id, text=error_text)
+        else:
+            await reply_message.reply(error_text)
+    except Exception as e:
+        logging.error(f"Error processing Gemini request for chat_id {reply_message.chat.id}: {e}")
+        error_text = "Произошла ошибка при обращении к AI. Попробуйте сбросить диалог командой /reset."
+        if placeholder_message:
+            await bot.edit_message_text(chat_id=reply_message.chat.id, message_id=placeholder_message.message_id, text=error_text)
+        else:
+            await reply_message.reply(error_text)
+
+    return False

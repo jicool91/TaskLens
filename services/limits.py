@@ -7,6 +7,10 @@ class LimitsService:
     def __init__(self, free_tier_limit: int):
         self._free_tier_limit = free_tier_limit
 
+    @property
+    def free_tier_limit(self) -> int:
+        return self._free_tier_limit
+
     def is_allowed(self, user_id: int):
         user_data = database.get_user(user_id)
         if not user_data:
