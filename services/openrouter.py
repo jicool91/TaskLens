@@ -168,6 +168,9 @@ class OpenRouterService:
         message = choices[0].get("message") if choices else None
         text = message.get("content") if message else ""
         usage = data.get("usage") or {}
+        usage["_provider"] = "openrouter"
+        usage["_model"] = model_name or self._model_name
+        usage["_billing"] = "free" if (model_name or self._model_name).endswith(":free") else "paid"
         return text or "", usage
 
     def compute_usage(self, usage_metadata) -> Tuple[int, int, float]:

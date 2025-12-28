@@ -26,5 +26,5 @@ class Repository:
     def get_contextual_messages(self, chat_id: int, message_id: int, limit: int = 5):
         return database.get_contextual_messages(chat_id, message_id, limit)
 
-    def update_token_usage(self, prompt_tokens: int, completion_tokens: int, cost: float):
-        return database.update_token_usage(prompt_tokens, completion_tokens, cost)
+    def update_token_usage(self, prompt_tokens: int, completion_tokens: int, cost: float, is_free: bool = False):
+        return database.update_token_usage(prompt_tokens, completion_tokens, cost, is_free)

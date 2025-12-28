@@ -126,8 +126,27 @@ def setup_database():
                         date DATE PRIMARY KEY,
                         prompt_tokens INTEGER DEFAULT 0,
                         completion_tokens INTEGER DEFAULT 0,
-                        total_cost DOUBLE PRECISION DEFAULT 0.0
+                        total_cost DOUBLE PRECISION DEFAULT 0.0,
+                        paid_prompt_tokens INTEGER DEFAULT 0,
+                        paid_completion_tokens INTEGER DEFAULT 0,
+                        paid_cost DOUBLE PRECISION DEFAULT 0.0,
+                        free_prompt_tokens INTEGER DEFAULT 0,
+                        free_completion_tokens INTEGER DEFAULT 0
                     );
+                    """
+                )
+                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS paid_prompt_tokens INTEGER DEFAULT 0;")
+                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS paid_completion_tokens INTEGER DEFAULT 0;")
+                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS paid_cost DOUBLE PRECISION DEFAULT 0.0;")
+                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS free_prompt_tokens INTEGER DEFAULT 0;")
+                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS free_completion_tokens INTEGER DEFAULT 0;")
+                c.execute(
+                    """
+                    UPDATE daily_stats
+                    SET paid_prompt_tokens = COALESCE(paid_prompt_tokens, prompt_tokens),
+                        paid_completion_tokens = COALESCE(paid_completion_tokens, completion_tokens),
+                        paid_cost = COALESCE(paid_cost, total_cost)
+                    WHERE paid_prompt_tokens IS NULL OR paid_completion_tokens IS NULL OR paid_cost IS NULL;
                     """
                 )
                 c.execute(
@@ -221,8 +240,34 @@ def setup_database():
                     date TEXT PRIMARY KEY,
                     prompt_tokens INTEGER DEFAULT 0,
                     completion_tokens INTEGER DEFAULT 0,
-                    total_cost REAL DEFAULT 0.0
+                    total_cost REAL DEFAULT 0.0,
+                    paid_prompt_tokens INTEGER DEFAULT 0,
+                    paid_completion_tokens INTEGER DEFAULT 0,
+                    paid_cost REAL DEFAULT 0.0,
+                    free_prompt_tokens INTEGER DEFAULT 0,
+                    free_completion_tokens INTEGER DEFAULT 0
                 );
+                """
+            )
+            c.execute("PRAGMA table_info(daily_stats);")
+            stats_columns = {row[1] for row in c.fetchall()}
+            if "paid_prompt_tokens" not in stats_columns:
+                c.execute("ALTER TABLE daily_stats ADD COLUMN paid_prompt_tokens INTEGER DEFAULT 0;")
+            if "paid_completion_tokens" not in stats_columns:
+                c.execute("ALTER TABLE daily_stats ADD COLUMN paid_completion_tokens INTEGER DEFAULT 0;")
+            if "paid_cost" not in stats_columns:
+                c.execute("ALTER TABLE daily_stats ADD COLUMN paid_cost REAL DEFAULT 0.0;")
+            if "free_prompt_tokens" not in stats_columns:
+                c.execute("ALTER TABLE daily_stats ADD COLUMN free_prompt_tokens INTEGER DEFAULT 0;")
+            if "free_completion_tokens" not in stats_columns:
+                c.execute("ALTER TABLE daily_stats ADD COLUMN free_completion_tokens INTEGER DEFAULT 0;")
+            c.execute(
+                """
+                UPDATE daily_stats
+                SET paid_prompt_tokens = COALESCE(paid_prompt_tokens, prompt_tokens),
+                    paid_completion_tokens = COALESCE(paid_completion_tokens, completion_tokens),
+                    paid_cost = COALESCE(paid_cost, total_cost)
+                WHERE paid_prompt_tokens IS NULL OR paid_completion_tokens IS NULL OR paid_cost IS NULL;
                 """
             )
             c.execute(
@@ -269,25 +314,55 @@ def setup_database():
         close_connection(conn)
 
 
-def update_token_usage(prompt_tokens: int, completion_tokens: int, cost: float):
+def update_token_usage(prompt_tokens: int, completion_tokens: int, cost: float, is_free: bool = False):
     conn = create_connection()
     if not conn:
         return
     try:
         today = datetime.now().date()
+        paid_prompt = 0 if is_free else prompt_tokens
+        paid_completion = 0 if is_free else completion_tokens
+        paid_cost = 0.0 if is_free else cost
+        free_prompt = prompt_tokens if is_free else 0
+        free_completion = completion_tokens if is_free else 0
         if USE_POSTGRES:
             with conn.cursor() as c:
                 c.execute(
                     """
-                    INSERT INTO daily_stats (date, prompt_tokens, completion_tokens, total_cost)
-                    VALUES (%s, %s, %s, %s)
+                    INSERT INTO daily_stats (
+                        date,
+                        prompt_tokens,
+                        completion_tokens,
+                        total_cost,
+                        paid_prompt_tokens,
+                        paid_completion_tokens,
+                        paid_cost,
+                        free_prompt_tokens,
+                        free_completion_tokens
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (date)
                     DO UPDATE SET
                         prompt_tokens = daily_stats.prompt_tokens + EXCLUDED.prompt_tokens,
                         completion_tokens = daily_stats.completion_tokens + EXCLUDED.completion_tokens,
-                        total_cost = daily_stats.total_cost + EXCLUDED.total_cost;
+                        total_cost = daily_stats.total_cost + EXCLUDED.total_cost,
+                        paid_prompt_tokens = daily_stats.paid_prompt_tokens + EXCLUDED.paid_prompt_tokens,
+                        paid_completion_tokens = daily_stats.paid_completion_tokens + EXCLUDED.paid_completion_tokens,
+                        paid_cost = daily_stats.paid_cost + EXCLUDED.paid_cost,
+                        free_prompt_tokens = daily_stats.free_prompt_tokens + EXCLUDED.free_prompt_tokens,
+                        free_completion_tokens = daily_stats.free_completion_tokens + EXCLUDED.free_completion_tokens;
                     """,
-                    (today, prompt_tokens, completion_tokens, cost),
+                    (
+                        today,
+                        prompt_tokens,
+                        completion_tokens,
+                        paid_cost,
+                        paid_prompt,
+                        paid_completion,
+                        paid_cost,
+                        free_prompt,
+                        free_completion,
+                    ),
                 )
             conn.commit()
         else:
@@ -299,10 +374,25 @@ def update_token_usage(prompt_tokens: int, completion_tokens: int, cost: float):
                 UPDATE daily_stats
                 SET prompt_tokens = prompt_tokens + ?,
                     completion_tokens = completion_tokens + ?,
-                    total_cost = total_cost + ?
+                    total_cost = total_cost + ?,
+                    paid_prompt_tokens = paid_prompt_tokens + ?,
+                    paid_completion_tokens = paid_completion_tokens + ?,
+                    paid_cost = paid_cost + ?,
+                    free_prompt_tokens = free_prompt_tokens + ?,
+                    free_completion_tokens = free_completion_tokens + ?
                 WHERE date = ?
                 """,
-                (prompt_tokens, completion_tokens, cost, today_str),
+                (
+                    prompt_tokens,
+                    completion_tokens,
+                    paid_cost,
+                    paid_prompt,
+                    paid_completion,
+                    paid_cost,
+                    free_prompt,
+                    free_completion,
+                    today_str,
+                ),
             )
             conn.commit()
     except Exception as e:

@@ -80,14 +80,30 @@ def main():
                 )
 
             # daily_stats
-            daily = fetch_all(sqlite_conn, "SELECT date, prompt_tokens, completion_tokens, total_cost FROM daily_stats")
+            stats_cols = [
+                "date",
+                "prompt_tokens",
+                "completion_tokens",
+                "total_cost",
+                "paid_prompt_tokens",
+                "paid_completion_tokens",
+                "paid_cost",
+                "free_prompt_tokens",
+                "free_completion_tokens",
+            ]
+            stats_available = _sqlite_columns(sqlite_conn, "daily_stats")
+            stats_select = [c for c in stats_cols if c in stats_available]
+            daily = fetch_all(sqlite_conn, f\"SELECT {', '.join(stats_select)} FROM daily_stats\")
             if daily:
                 pg.executemany(
                     """
-                    INSERT INTO daily_stats (date, prompt_tokens, completion_tokens, total_cost)
-                    VALUES (%s,%s,%s,%s)
+                    INSERT INTO daily_stats ({columns})
+                    VALUES ({placeholders})
                     ON CONFLICT (date) DO NOTHING
-                    """,
+                    """.format(
+                        columns=", ".join(stats_select),
+                        placeholders=", ".join([\"%s\"] * len(stats_select)),
+                    ),
                     daily,
                 )
 

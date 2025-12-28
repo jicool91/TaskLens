@@ -98,7 +98,16 @@ async def generate_and_send_reply(
                     provider = ai_service.provider_name
 
                 prompt_tokens, completion_tokens, cost = ai_service.compute_usage(usage)
-                repo.update_token_usage(prompt_tokens, completion_tokens, cost)
+                model_name = None
+                is_free = False
+                if isinstance(usage, dict):
+                    model_name = usage.get("_model")
+                    is_free = usage.get("_billing") == "free"
+                if not model_name:
+                    model_name = ai_service.model_name
+                if not is_free and provider == "openrouter" and model_name and model_name.endswith(":free"):
+                    is_free = True
+                repo.update_token_usage(prompt_tokens, completion_tokens, cost, is_free=is_free)
                 elapsed_ms = int((time.monotonic() - start_time) * 1000)
                 log_ai_success({
                     "event": "ai_response_ok",
