@@ -22,6 +22,12 @@ def fetch_all(conn, query):
     return cur.fetchall()
 
 
+def _sqlite_columns(conn, table: str) -> set[str]:
+    cur = conn.cursor()
+    cur.execute(f"PRAGMA table_info({table});")
+    return {row[1] for row in cur.fetchall()}
+
+
 def main():
     if not DATABASE_URL:
         raise SystemExit("DATABASE_URL is not set")
@@ -40,14 +46,36 @@ def main():
     try:
         with pg_conn.cursor() as pg:
             # users
-            users = fetch_all(sqlite_conn, "SELECT user_id, username, username_lower, first_name, status, daily_requests, last_request_date, bonus_requests, bonus_date, subscribed_until, created_at FROM users")
+            user_cols = [
+                "user_id",
+                "username",
+                "username_lower",
+                "first_name",
+                "status",
+                "daily_requests",
+                "last_request_date",
+                "daily_requests_private",
+                "last_request_date_private",
+                "daily_requests_group",
+                "last_request_date_group",
+                "bonus_requests",
+                "bonus_date",
+                "subscribed_until",
+                "created_at",
+            ]
+            available = _sqlite_columns(sqlite_conn, "users")
+            select_cols = [c for c in user_cols if c in available]
+            users = fetch_all(sqlite_conn, f"SELECT {', '.join(select_cols)} FROM users")
             if users:
                 pg.executemany(
                     """
-                    INSERT INTO users (user_id, username, username_lower, first_name, status, daily_requests, last_request_date, bonus_requests, bonus_date, subscribed_until, created_at)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    INSERT INTO users ({columns})
+                    VALUES ({placeholders})
                     ON CONFLICT (user_id) DO NOTHING
-                    """,
+                    """.format(
+                        columns=", ".join(select_cols),
+                        placeholders=", ".join(["%s"] * len(select_cols)),
+                    ),
                     users,
                 )
 

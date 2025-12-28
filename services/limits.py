@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 import database
 
@@ -21,21 +21,45 @@ class LimitsService:
             return self._paid_tier_limit
         return self._free_tier_limit
 
-    def get_effective_limit(self, user_data) -> int:
+    def _scope_key(self, scope: str) -> str:
+        return "group" if scope in {"group", "supergroup"} else "private"
+
+    def _parse_date(self, value) -> date | None:
+        if not value:
+            return None
+        if isinstance(value, date):
+            return value
+        try:
+            return datetime.fromisoformat(value).date()
+        except Exception:
+            return None
+
+    def get_requests_today(self, user_data, scope: str) -> int:
+        scope_key = self._scope_key(scope)
+        last_key = f"last_request_date_{scope_key}"
+        count_key = f"daily_requests_{scope_key}"
+        today = datetime.now().date()
+        last_date = self._parse_date(user_data.get(last_key))
+        if last_date == today:
+            return int(user_data.get(count_key) or 0)
+        return 0
+
+    def get_effective_limit(self, user_data, scope: str | None = None) -> int:
         status = user_data["status"] or "free"
         limit = self.get_limit_for_status(status)
-        today = datetime.now().date().isoformat()
+        today = datetime.now().date()
         bonus = 0
-        if user_data["bonus_date"] == today:
+        bonus_date = self._parse_date(user_data.get("bonus_date"))
+        if bonus_date == today:
             bonus = int(user_data["bonus_requests"] or 0)
         return limit + bonus
 
-    def is_allowed(self, user_id: int):
+    def is_allowed(self, user_id: int, scope: str = "private"):
         user_data = database.get_user_dict(user_id)
         if not user_data:
             return True
-        today = datetime.now().date().isoformat()
-        limit = self.get_effective_limit(user_data)
-        if user_data["last_request_date"] == today and user_data["daily_requests"] >= limit:
+        limit = self.get_effective_limit(user_data, scope)
+        requests_today = self.get_requests_today(user_data, scope)
+        if requests_today >= limit:
             return False
         return True

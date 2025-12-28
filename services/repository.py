@@ -11,8 +11,8 @@ class Repository:
     def find_user_by_username(self, username: str):
         return database.find_user_by_username(username)
 
-    def increment_request_count(self, user_id: int):
-        return database.increment_request_count(user_id)
+    def increment_request_count(self, user_id: int, scope: str = "private"):
+        return database.increment_request_count(user_id, scope)
 
     def update_user_subscription(self, user_id: int, status: str, duration_days: int | None = None):
         return database.update_user_subscription(user_id, status, duration_days)

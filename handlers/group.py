@@ -36,7 +36,7 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
 
             repo.add_or_update_user(user.id, user.username, user.first_name)
 
-            if not limits_service.is_allowed(user.id):
+            if not limits_service.is_allowed(user.id, message.chat.type):
                 from utils.keyboards import build_subscribe_keyboard
                 import config
                 await message.reply(

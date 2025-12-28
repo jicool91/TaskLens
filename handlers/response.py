@@ -123,7 +123,8 @@ async def generate_and_send_reply(
                 await context_service.append(reply_message.chat.id, "model", full_response_text)
 
             if increment_count:
-                repo.increment_request_count(user_id)
+                scope = context_label or reply_message.chat.type
+                repo.increment_request_count(user_id, scope)
 
         return True
 

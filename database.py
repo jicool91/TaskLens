@@ -63,6 +63,10 @@ def setup_database():
                         status TEXT DEFAULT 'free',
                         daily_requests INTEGER DEFAULT 0,
                         last_request_date DATE,
+                        daily_requests_private INTEGER DEFAULT 0,
+                        last_request_date_private DATE,
+                        daily_requests_group INTEGER DEFAULT 0,
+                        last_request_date_group DATE,
                         bonus_requests INTEGER DEFAULT 0,
                         bonus_date DATE,
                         subscribed_until DATE,
@@ -73,7 +77,19 @@ def setup_database():
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS username_lower TEXT;")
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_requests INTEGER DEFAULT 0;")
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_date DATE;")
+                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_requests_private INTEGER DEFAULT 0;")
+                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_request_date_private DATE;")
+                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_requests_group INTEGER DEFAULT 0;")
+                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_request_date_group DATE;")
                 c.execute("UPDATE users SET username_lower = lower(username) WHERE username_lower IS NULL AND username IS NOT NULL;")
+                c.execute(
+                    """
+                    UPDATE users
+                    SET daily_requests_private = daily_requests,
+                        last_request_date_private = last_request_date
+                    WHERE daily_requests_private IS NULL OR last_request_date_private IS NULL;
+                    """
+                )
 
                 c.execute(
                     """
@@ -121,6 +137,10 @@ def setup_database():
                     status TEXT DEFAULT 'free',
                     daily_requests INTEGER DEFAULT 0,
                     last_request_date TEXT,
+                    daily_requests_private INTEGER DEFAULT 0,
+                    last_request_date_private TEXT,
+                    daily_requests_group INTEGER DEFAULT 0,
+                    last_request_date_group TEXT,
                     bonus_requests INTEGER DEFAULT 0,
                     bonus_date TEXT,
                     subscribed_until TEXT,
@@ -136,7 +156,23 @@ def setup_database():
                 c.execute("ALTER TABLE users ADD COLUMN bonus_requests INTEGER DEFAULT 0;")
             if "bonus_date" not in columns:
                 c.execute("ALTER TABLE users ADD COLUMN bonus_date TEXT;")
+            if "daily_requests_private" not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN daily_requests_private INTEGER DEFAULT 0;")
+            if "last_request_date_private" not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN last_request_date_private TEXT;")
+            if "daily_requests_group" not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN daily_requests_group INTEGER DEFAULT 0;")
+            if "last_request_date_group" not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN last_request_date_group TEXT;")
             c.execute("UPDATE users SET username_lower = lower(username) WHERE username_lower IS NULL AND username IS NOT NULL;")
+            c.execute(
+                """
+                UPDATE users
+                SET daily_requests_private = daily_requests,
+                    last_request_date_private = last_request_date
+                WHERE daily_requests_private IS NULL OR last_request_date_private IS NULL;
+                """
+            )
             c.execute(
                 """
                 CREATE TABLE IF NOT EXISTS daily_stats (
@@ -267,10 +303,26 @@ def get_active_users_today():
         today = datetime.now().date()
         if USE_POSTGRES:
             with conn.cursor() as c:
-                c.execute("SELECT COUNT(*) FROM users WHERE last_request_date = %s", (today,))
+                c.execute(
+                    """
+                    SELECT COUNT(*) FROM users
+                    WHERE last_request_date_private = %s
+                       OR last_request_date_group = %s
+                       OR last_request_date = %s
+                    """,
+                    (today, today, today),
+                )
                 return c.fetchone()[0]
         c = conn.cursor()
-        c.execute("SELECT COUNT(*) FROM users WHERE last_request_date = ?", (today.isoformat(),))
+        c.execute(
+            """
+            SELECT COUNT(*) FROM users
+            WHERE last_request_date_private = ?
+               OR last_request_date_group = ?
+               OR last_request_date = ?
+            """,
+            (today.isoformat(), today.isoformat(), today.isoformat()),
+        )
         return c.fetchone()[0]
     except Exception as e:
         logging.error(f"Error getting active users today: {e}")
@@ -399,22 +451,22 @@ def add_or_update_user(user_id: int, username: str, first_name: str):
             with conn.cursor() as c:
                 c.execute(
                     """
-                    INSERT INTO users (user_id, username, username_lower, first_name, last_request_date)
-                    VALUES (%s, %s, %s, %s, %s)
+                    INSERT INTO users (user_id, username, username_lower, first_name, last_request_date, last_request_date_private)
+                    VALUES (%s, %s, %s, %s, %s, %s)
                     ON CONFLICT (user_id) DO UPDATE SET
                         username = EXCLUDED.username,
                         username_lower = EXCLUDED.username_lower,
                         first_name = EXCLUDED.first_name;
                     """,
-                    (user_id, username, username_lower, first_name, today),
+                    (user_id, username, username_lower, first_name, today, today),
                 )
             conn.commit()
         else:
             c = conn.cursor()
             today_str = today.isoformat()
             c.execute(
-                "INSERT OR IGNORE INTO users (user_id, username, username_lower, first_name, last_request_date) VALUES (?, ?, ?, ?, ?)",
-                (user_id, username, username_lower, first_name, today_str),
+                "INSERT OR IGNORE INTO users (user_id, username, username_lower, first_name, last_request_date, last_request_date_private) VALUES (?, ?, ?, ?, ?, ?)",
+                (user_id, username, username_lower, first_name, today_str, today_str),
             )
             c.execute(
                 "UPDATE users SET username = ?, username_lower = ?, first_name = ? WHERE user_id = ?",
@@ -474,40 +526,73 @@ def find_user_by_username(username: str):
         conn.close()
 
 
-def increment_request_count(user_id: int):
+def increment_request_count(user_id: int, scope: str = "private"):
     conn = create_connection()
     if not conn:
         return
     try:
         today = datetime.now().date()
+        scope_key = "group" if scope in {"group", "supergroup"} else "private"
+        last_col = f"last_request_date_{scope_key}"
+        count_col = f"daily_requests_{scope_key}"
         if USE_POSTGRES:
             with conn.cursor() as c:
-                c.execute("SELECT last_request_date, daily_requests FROM users WHERE user_id = %s", (user_id,))
+                c.execute(f"SELECT {last_col}, {count_col} FROM users WHERE user_id = %s", (user_id,))
                 row = c.fetchone()
                 if row:
                     last_request_date, _ = row
                     if last_request_date != today:
-                        c.execute(
-                            "UPDATE users SET daily_requests = 1, last_request_date = %s WHERE user_id = %s",
-                            (today, user_id),
-                        )
+                        if scope_key == "private":
+                            c.execute(
+                                f"UPDATE users SET {count_col} = 1, {last_col} = %s, daily_requests = 1, last_request_date = %s WHERE user_id = %s",
+                                (today, today, user_id),
+                            )
+                        else:
+                            c.execute(
+                                f"UPDATE users SET {count_col} = 1, {last_col} = %s WHERE user_id = %s",
+                                (today, user_id),
+                            )
                     else:
-                        c.execute(
-                            "UPDATE users SET daily_requests = daily_requests + 1 WHERE user_id = %s",
-                            (user_id,),
-                        )
+                        if scope_key == "private":
+                            c.execute(
+                                f"UPDATE users SET {count_col} = {count_col} + 1, daily_requests = daily_requests + 1 WHERE user_id = %s",
+                                (user_id,),
+                            )
+                        else:
+                            c.execute(
+                                f"UPDATE users SET {count_col} = {count_col} + 1 WHERE user_id = %s",
+                                (user_id,),
+                            )
             conn.commit()
         else:
             c = conn.cursor()
             today_str = today.isoformat()
-            c.execute("SELECT last_request_date, daily_requests FROM users WHERE user_id = ?", (user_id,))
+            c.execute(f"SELECT {last_col}, {count_col} FROM users WHERE user_id = ?", (user_id,))
             result = c.fetchone()
             if result:
                 last_request_date, _ = result
                 if last_request_date != today_str:
-                    c.execute("UPDATE users SET daily_requests = 1, last_request_date = ? WHERE user_id = ?", (today_str, user_id))
+                    if scope_key == "private":
+                        c.execute(
+                            f"UPDATE users SET {count_col} = 1, {last_col} = ?, daily_requests = 1, last_request_date = ? WHERE user_id = ?",
+                            (today_str, today_str, user_id),
+                        )
+                    else:
+                        c.execute(
+                            f"UPDATE users SET {count_col} = 1, {last_col} = ? WHERE user_id = ?",
+                            (today_str, user_id),
+                        )
                 else:
-                    c.execute("UPDATE users SET daily_requests = daily_requests + 1 WHERE user_id = ?", (user_id,))
+                    if scope_key == "private":
+                        c.execute(
+                            f"UPDATE users SET {count_col} = {count_col} + 1, daily_requests = daily_requests + 1 WHERE user_id = ?",
+                            (user_id,),
+                        )
+                    else:
+                        c.execute(
+                            f"UPDATE users SET {count_col} = {count_col} + 1 WHERE user_id = ?",
+                            (user_id,),
+                        )
                 conn.commit()
     except Exception as e:
         logging.error(f"Error incrementing request count for user {user_id}: {e}")

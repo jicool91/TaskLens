@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import date, datetime
 
 from aiogram import F
 from aiogram.filters import Command, CommandStart
@@ -72,18 +72,19 @@ def register_user_handlers(
         user_data = repo.get_user(user.id)
         if user_data:
             today = datetime.now().date()
-            requests_today = 0
-            if "last_request_date" in user_data and user_data["last_request_date"]:
-                last_request_date = datetime.fromisoformat(user_data["last_request_date"]).date()
-                if last_request_date == today:
-                    requests_today = user_data["daily_requests"]
-
+            requests_today = limits_service.get_requests_today(user_data, "private")
             limit = limits_service.get_limit_for_status(user_data["status"])
-            effective_limit = limits_service.get_effective_limit(user_data)
+            effective_limit = limits_service.get_effective_limit(user_data, "private")
             bonus_today = effective_limit - limit
             status_message = status_free_text(requests_today, effective_limit)
             if user_data["status"] == "paid" and user_data["subscribed_until"]:
-                expiry_date = datetime.fromisoformat(user_data["subscribed_until"]).date()
+                expiry_raw = user_data["subscribed_until"]
+                if isinstance(expiry_raw, datetime):
+                    expiry_date = expiry_raw.date()
+                elif isinstance(expiry_raw, date):
+                    expiry_date = expiry_raw
+                else:
+                    expiry_date = datetime.fromisoformat(expiry_raw).date()
                 remaining_days = (expiry_date - today).days
                 if remaining_days >= 0:
                     status_message = status_paid_text(expiry_date.isoformat(), remaining_days, effective_limit)
@@ -188,7 +189,7 @@ def register_user_handlers(
         repo.add_or_update_user(user.id, user.username, user.first_name)
         selected_ai_service = _resolve_ai_service(user)
 
-        if not limits_service.is_allowed(user.id):
+        if not limits_service.is_allowed(user.id, message.chat.type):
             from utils.keyboards import build_subscribe_keyboard
             await message.reply(
                 limit_reached_text(),
