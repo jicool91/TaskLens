@@ -52,6 +52,14 @@ def setup_database():
                     PRIMARY KEY (chat_id, message_id)
                 );
             """)
+            c.execute("""
+                CREATE TABLE IF NOT EXISTS processed_payments (
+                    provider TEXT,
+                    payment_id TEXT,
+                    created_at TEXT DEFAULT (datetime('now', 'localtime')),
+                    PRIMARY KEY (provider, payment_id)
+                );
+            """)
             conn.commit()
             logging.info("Database and tables are ready.")
         except sqlite3.Error as e:
@@ -181,6 +189,40 @@ def get_group_messages_count():
         finally:
             conn.close()
     return count
+
+def is_payment_processed(provider: str, payment_id: str) -> bool:
+    """Checks whether a payment has already been processed."""
+    conn = create_connection()
+    exists = False
+    if conn:
+        try:
+            c = conn.cursor()
+            c.execute(
+                "SELECT 1 FROM processed_payments WHERE provider = ? AND payment_id = ? LIMIT 1",
+                (provider, payment_id),
+            )
+            exists = c.fetchone() is not None
+        except sqlite3.Error as e:
+            logging.error(f"Error checking processed payment {payment_id}: {e}")
+        finally:
+            conn.close()
+    return exists
+
+def mark_payment_processed(provider: str, payment_id: str):
+    """Marks a payment as processed to avoid duplicate handling."""
+    conn = create_connection()
+    if conn:
+        try:
+            c = conn.cursor()
+            c.execute(
+                "INSERT OR IGNORE INTO processed_payments (provider, payment_id) VALUES (?, ?)",
+                (provider, payment_id),
+            )
+            conn.commit()
+        except sqlite3.Error as e:
+            logging.error(f"Error recording processed payment {payment_id}: {e}")
+        finally:
+            conn.close()
 
 def add_or_update_user(user_id: int, username: str, first_name: str):
     """Add a new user or update their username/first_name if they exist."""

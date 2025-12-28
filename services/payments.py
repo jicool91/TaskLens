@@ -29,6 +29,12 @@ class PaymentService:
     def apply_subscription(self, user_id: int, duration_days: int):
         database.update_user_subscription(user_id, "paid", duration_days)
 
+    def is_processed(self, provider: str, payment_id: str) -> bool:
+        return database.is_payment_processed(provider, payment_id)
+
+    def mark_processed(self, provider: str, payment_id: str):
+        database.mark_payment_processed(provider, payment_id)
+
     async def create_crypto_invoice(self, duration_days: int, amount: str, currency: str, user_id: int):
         payload = f"{user_id}:{duration_days}"
         return await self._cryptopay.create_invoice(

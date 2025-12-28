@@ -29,6 +29,14 @@ class ContextStore:
             self._redis = redis.from_url(self._redis_url, decode_responses=True)
         return self._redis
 
+    async def close(self) -> None:
+        if self._redis is not None:
+            try:
+                await self._redis.close()
+            except Exception as e:
+                logging.warning(f"Redis close failed: {e}")
+            self._redis = None
+
     async def get_history(self, chat_id: int) -> List[dict]:
         client = await self._get_redis()
         if client is None:

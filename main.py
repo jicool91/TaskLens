@@ -40,8 +40,8 @@ def sanitize_html(text: str) -> str:
         return ""
         
     # 1. Convert common Markdown to HTML
-    text = re.sub(r'\*\*(.*?)\*\*', r'<b>\\1</b>', text)
-    text = re.sub(r'\*(.*?)\*', r'<i>\\1</i>', text)
+    text = re.sub(r'\*\*(.*?)\*\*', r'<b>\1</b>', text)
+    text = re.sub(r'\*(.*?)\*', r'<i>\1</i>', text)
 
     # 2. Handle specific unsupported block tags by replacing them with newlines
     unsupported_block_tags = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'div', 'ul', 'ol', 'li', 'blockquote']
@@ -553,8 +553,17 @@ async def successful_payment_handler(message: types.Message):
     if currency == "XTR":
         # It's a Stars payment
         try:
+            payment_id = payment_info.telegram_payment_charge_id
+            if payment_service.is_processed("stars", payment_id):
+                await bot.send_message(
+                    chat_id=message.chat.id,
+                    text="Платеж уже был обработан ранее. Спасибо!"
+                )
+                return
+
             duration_days, user_id = payment_service.parse_stars_payload(payment_info.invoice_payload)
             payment_service.apply_subscription(user_id, duration_days)
+            payment_service.mark_processed("stars", payment_id)
             
             await bot.send_message(
                 chat_id=user_id,
@@ -611,9 +620,15 @@ async def process_check_payment(callback_query: types.CallbackQuery):
     invoice = await payment_service.get_crypto_invoice(invoice_id)
     
     if invoice and invoice.status == 'paid':
+        payment_id = str(invoice_id)
+        if payment_service.is_processed("cryptopay", payment_id):
+            await callback_query.answer("Этот платеж уже обработан.", show_alert=True)
+            return
+
         payload = invoice.payload
         user_id, duration_days = map(int, payload.split(':'))
         payment_service.apply_subscription(user_id, duration_days)
+        payment_service.mark_processed("cryptopay", payment_id)
         await callback_query.message.edit_text(f"✅ Оплата прошла успешно! Вам выдана подписка на {duration_days} дней.")
         user_data = database.get_user(user_id)
         if user_data:
@@ -794,7 +809,10 @@ async def main():
 
     await set_user_menus(bot)
     logging.info("Starting bot...")
-    await dp.start_polling(bot)
+    try:
+        await dp.start_polling(bot)
+    finally:
+        await context_store.close()
 
 if __name__ == "__main__":
     database.setup_database()
