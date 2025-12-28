@@ -26,6 +26,8 @@ def sanitize_html(text: str) -> str:
     allowed_pattern = "|".join(allowed_tags)
     pattern = re.compile(rf"</?(?!({allowed_pattern}))\w+\b[^>]*>", re.IGNORECASE)
     text = pattern.sub("", text)
+    # Remove script/style content entirely
+    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", text, flags=re.IGNORECASE | re.DOTALL)
 
     # 4. Collapse excessive newlines
     text = re.sub(r"\n{3,}", "\n\n", text.strip())
