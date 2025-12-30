@@ -263,23 +263,23 @@ def _format_stars_price(stars: int) -> str:
 
 
 def plan_personal_week_text() -> str:
-    return f"Неделя (Standard) — Тест · {_format_stars_price(69)}"
+    return f"Неделя · {_format_stars_price(69)}"
 
 
 def plan_personal_month_text() -> str:
-    return f"Месяц (Standard) — Рекомендуем · {_format_stars_price(299)}"
+    return f"Месяц · {_format_stars_price(299)}"
 
 
 def plan_personal_quarter_text() -> str:
-    return f"Квартал (Standard) — Выгодно · {_format_stars_price(799)}"
+    return f"Квартал · {_format_stars_price(799)}"
 
 
 def plan_personal_pro_month_text() -> str:
-    return f"Месяц (PRO) — Быстро · {_format_stars_price(499)}"
+    return f"Месяц · {_format_stars_price(499)}"
 
 
 def plan_personal_pro_quarter_text() -> str:
-    return f"Квартал (PRO) — Максимум · {_format_stars_price(1299)}"
+    return f"Квартал · {_format_stars_price(1299)}"
 
 
 def plan_group_month_text() -> str:

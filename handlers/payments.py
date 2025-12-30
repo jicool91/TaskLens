@@ -2,9 +2,25 @@ import logging
 
 from aiogram import types
 from aiogram.filters import Command
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
+from services.payment_payloads import (
+    parse_pay_stars_callback,
+    parse_crypto_callback,
+    parse_crypto_invoice_payload,
+    parse_plan_callback,
+    parse_topup_callback,
+)
+from services.payment_ui import (
+    build_crypto_invoice_keyboard,
+    build_group_menu,
+    build_method_menu_for_plan,
+    build_pro_menu,
+    build_standard_menu,
+    build_stars_invoice_keyboard,
+    build_topup_menu,
+    build_topup_method_menu,
+)
 
 from utils.messages import (
     payment_choose_method_private_text,
@@ -26,60 +42,21 @@ from utils.messages import (
     payment_crypto_success_text,
     payment_status_updated_text,
     payment_not_found_text,
-    btn_yookassa_text,
-    btn_personal_text,
-    btn_group_text,
-    btn_topup_text,
-    btn_crypto_text,
-    btn_stars_method_text,
-    btn_yookassa_method_text,
-    btn_cancel_text,
-    btn_back_text,
-    btn_pay_text,
-    btn_check_payment_text,
-    plan_personal_week_text,
-    plan_personal_month_text,
-    plan_personal_quarter_text,
-    plan_personal_pro_month_text,
-    plan_personal_pro_quarter_text,
-    plan_group_month_text,
-    plan_group_quarter_text,
-    plan_topup_50_text,
-    plan_topup_150_text,
 )
 
 
 def register_payment_handlers(dp, bot, payment_service, repo):
-    def _crypto_amount_from_stars(stars_amount: int) -> int:
-        base_stars = 299
-        base_usdt = 3
-        if stars_amount <= 0:
-            return base_usdt
-        return max(1, int(round(base_usdt * (stars_amount / base_stars))))
-
-    def _standard_menu(chat_type: str):
-        rows = [
-            [InlineKeyboardButton(text=plan_personal_week_text(), callback_data="plan_personal_standard_7_69")],
-            [InlineKeyboardButton(text=plan_personal_month_text(), callback_data="plan_personal_standard_30_299")],
-            [InlineKeyboardButton(text=plan_personal_quarter_text(), callback_data="plan_personal_standard_90_799")],
-            [InlineKeyboardButton(text="🚀 Открыть PRO", callback_data="payment_pro")],
-        ]
-        if chat_type in {"group", "supergroup"}:
-            rows.append([InlineKeyboardButton(text=btn_group_text(), callback_data="payment_group")])
-        rows.append([InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")])
-        return InlineKeyboardMarkup(inline_keyboard=rows)
-
     @dp.message(Command("subscribe"))
     async def subscribe(message: types.Message):
         text = payment_choose_method_group_text() if message.chat.type in {"group", "supergroup"} else payment_choose_method_private_text()
-        await message.answer(text, reply_markup=_standard_menu(message.chat.type))
+        await message.answer(text, reply_markup=build_standard_menu(message.chat.type))
 
     @dp.callback_query(lambda c: c.data == "open_subscribe")
     async def open_subscribe_handler(callback_query: types.CallbackQuery):
         text = payment_choose_method_group_text() if callback_query.message.chat.type in {"group", "supergroup"} else payment_choose_method_private_text()
         await callback_query.message.edit_text(
             text,
-            reply_markup=_standard_menu(callback_query.message.chat.type),
+            reply_markup=build_standard_menu(callback_query.message.chat.type),
         )
         await callback_query.answer()
 
@@ -88,7 +65,7 @@ def register_payment_handlers(dp, bot, payment_service, repo):
         text = payment_choose_method_group_text() if callback_query.message.chat.type in {"group", "supergroup"} else payment_choose_method_private_text()
         await callback_query.message.edit_text(
             text,
-            reply_markup=_standard_menu(callback_query.message.chat.type),
+            reply_markup=build_standard_menu(callback_query.message.chat.type),
         )
 
     @dp.callback_query(lambda c: c.data == "delete_message")
@@ -112,62 +89,29 @@ def register_payment_handlers(dp, bot, payment_service, repo):
     async def show_standard_options(callback_query: types.CallbackQuery):
         await callback_query.message.edit_text(
             payment_choose_method_group_text() if callback_query.message.chat.type in {"group", "supergroup"} else payment_choose_method_private_text(),
-            reply_markup=_standard_menu(callback_query.message.chat.type),
+            reply_markup=build_standard_menu(callback_query.message.chat.type),
         )
 
     @dp.callback_query(lambda c: c.data == "payment_group")
     async def show_group_options(callback_query: types.CallbackQuery):
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=plan_group_month_text(), callback_data="plan_group_standard_30_999")],
-            [InlineKeyboardButton(text=plan_group_quarter_text(), callback_data="plan_group_standard_90_2499")],
-            [InlineKeyboardButton(text=btn_back_text(), callback_data="back_to_subscribe")],
-            [InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")],
-        ])
-        await callback_query.message.edit_text(payment_group_choose_text(), reply_markup=keyboard)
+        await callback_query.message.edit_text(payment_group_choose_text(), reply_markup=build_group_menu())
 
     @dp.callback_query(lambda c: c.data == "payment_pro")
     async def show_pro_options(callback_query: types.CallbackQuery):
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=plan_personal_pro_month_text(), callback_data="plan_personal_pro_30_499")],
-            [InlineKeyboardButton(text=plan_personal_pro_quarter_text(), callback_data="plan_personal_pro_90_1299")],
-            [InlineKeyboardButton(text=btn_back_text(), callback_data="payment_standard")],
-            [InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")],
-        ])
-        await callback_query.message.edit_text("PRO тарифы: максимум запросов и приоритет.", reply_markup=keyboard)
+        await callback_query.message.edit_text("PRO тарифы: максимум запросов и приоритет.", reply_markup=build_pro_menu())
 
     @dp.callback_query(lambda c: c.data == "payment_topup")
     async def show_topup_options(callback_query: types.CallbackQuery):
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=plan_topup_50_text(), callback_data="plan_topup_50_49")],
-            [InlineKeyboardButton(text=plan_topup_150_text(), callback_data="plan_topup_150_129")],
-            [InlineKeyboardButton(text=btn_back_text(), callback_data="back_to_subscribe")],
-            [InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")],
-        ])
-        await callback_query.message.edit_text(payment_topup_choose_text(), reply_markup=keyboard)
-
-    def _method_menu_for_plan(category: str, plan_code: str | None, duration_days: int | None, amount: int | None):
-        rows = [[InlineKeyboardButton(text=btn_stars_method_text(), callback_data=f"pay_stars_{category}_{plan_code}_{duration_days}_{amount}")]]
-        if category == "personal" and amount is not None and duration_days is not None:
-            crypto_amount = _crypto_amount_from_stars(amount)
-            rows.append([InlineKeyboardButton(text=btn_crypto_text(), callback_data=f"pay_crypto_user_{plan_code}_{duration_days}_{crypto_amount}_USDT")])
-        rows.append([InlineKeyboardButton(text=btn_yookassa_method_text(), callback_data="payment_yookassa")])
-        if category == "personal":
-            back_target = "payment_pro" if plan_code == "pro" else "payment_standard"
-        else:
-            back_target = f"payment_{category}"
-        rows.append([InlineKeyboardButton(text=btn_back_text(), callback_data=back_target)])
-        rows.append([InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")])
-        return InlineKeyboardMarkup(inline_keyboard=rows)
+        await callback_query.message.edit_text(payment_topup_choose_text(), reply_markup=build_topup_menu())
 
     @dp.callback_query(lambda c: c.data.startswith("plan_"))
     async def choose_payment_method(callback_query: types.CallbackQuery):
         try:
-            parts = callback_query.data.split("_")
-            if len(parts) != 5:
-                raise ValueError("Invalid plan callback")
-            _, category, plan_code, duration_days_str, amount_str = parts
-            duration_days = int(duration_days_str)
-            amount = int(amount_str)
+            payload = parse_plan_callback(callback_query.data)
+            category = payload["category"]
+            plan_code = payload["plan_code"]
+            duration_days = payload["duration_days"]
+            amount = payload["amount"]
             if category == "group" and callback_query.message.chat.type == "private":
                 await callback_query.answer("Групповой тариф можно оформить только в групповом чате.", show_alert=True)
                 return
@@ -179,38 +123,35 @@ def register_payment_handlers(dp, bot, payment_service, repo):
             await callback_query.answer(payment_invalid_selection_text(), show_alert=True)
             return
 
-        keyboard = _method_menu_for_plan(category, plan_code, duration_days, amount)
-        await callback_query.message.edit_text(payment_method_choose_text(), reply_markup=keyboard)
+        await callback_query.message.edit_text(
+            payment_method_choose_text(),
+            reply_markup=build_method_menu_for_plan(category, plan_code, duration_days, amount),
+        )
         await callback_query.answer()
 
     @dp.callback_query(lambda c: c.data.startswith("plan_topup_"))
     async def choose_payment_method_topup(callback_query: types.CallbackQuery):
         try:
-            _, _, extra_requests_str, amount_str = callback_query.data.split("_")
-            extra_requests = int(extra_requests_str)
-            amount = int(amount_str)
+            payload = parse_topup_callback(callback_query.data)
+            extra_requests = payload["extra_requests"]
+            amount = payload["amount"]
         except (ValueError, IndexError):
             await callback_query.answer(payment_invalid_selection_text(), show_alert=True)
             return
 
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=btn_stars_method_text(), callback_data=f"pay_stars_topup_{extra_requests}_{amount}")],
-            [InlineKeyboardButton(text=btn_back_text(), callback_data="payment_topup")],
-            [InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")],
-        ])
-        await callback_query.message.edit_text(payment_method_choose_text(), reply_markup=keyboard)
+        await callback_query.message.edit_text(
+            payment_method_choose_text(),
+            reply_markup=build_topup_method_menu(extra_requests, amount),
+        )
         await callback_query.answer()
 
     @dp.callback_query(lambda c: c.data.startswith("pay_stars_"))
     async def create_stars_invoice(callback_query: types.CallbackQuery):
         try:
-            parts = callback_query.data.split("_")
-            if len(parts) < 4:
-                raise ValueError("Invalid stars callback")
-            category = parts[2]
-            if category == "topup":
-                extra_requests = int(parts[3])
-                amount = int(parts[4])
+            payload = parse_pay_stars_callback(callback_query.data)
+            if payload["type"] == "topup":
+                extra_requests = payload["extra_requests"]
+                amount = payload["amount"]
                 link = await payment_service.create_stars_invoice_link(
                     duration_days=None,
                     amount=amount,
@@ -221,11 +162,10 @@ def register_payment_handlers(dp, bot, payment_service, repo):
                 invoice_text = payment_topup_invoice_text(extra_requests, amount)
                 back_target = "payment_topup"
             else:
-                if len(parts) != 6:
-                    raise ValueError("Invalid stars callback")
-                plan_code = parts[3]
-                duration_days = int(parts[4])
-                amount = int(parts[5])
+                category = payload["category"]
+                plan_code = payload["plan_code"]
+                duration_days = payload["duration_days"]
+                amount = payload["amount"]
                 if category == "group" and callback_query.message.chat.type == "private":
                     await callback_query.answer("Групповой тариф можно оформить только в групповом чате.", show_alert=True)
                     return
@@ -245,14 +185,9 @@ def register_payment_handlers(dp, bot, payment_service, repo):
             return
 
         try:
-            keyboard = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text=btn_pay_text(), url=link)],
-                [InlineKeyboardButton(text=btn_back_text(), callback_data=back_target)],
-                [InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")],
-            ])
             await callback_query.message.edit_text(
                 invoice_text,
-                reply_markup=keyboard,
+                reply_markup=build_stars_invoice_keyboard(link, back_target),
             )
             await callback_query.answer()
         except Exception as e:
@@ -262,17 +197,12 @@ def register_payment_handlers(dp, bot, payment_service, repo):
     @dp.callback_query(lambda c: c.data.startswith("pay_crypto_"))
     async def create_crypto_invoice_for_plan(callback_query: types.CallbackQuery):
         try:
-            parts = callback_query.data.split("_")
-            if len(parts) != 7:
-                raise ValueError("Invalid crypto callback")
-            _, _, target_type, plan_code, duration_days_str, amount_str, currency = parts
-        except Exception:
-            await callback_query.answer(payment_invalid_selection_text(), show_alert=True)
-            return
-
-        try:
-            duration_days = int(duration_days_str)
-            amount = amount_str
+            payload = parse_crypto_callback(callback_query.data)
+            target_type = payload["target_type"]
+            plan_code = payload["plan_code"]
+            duration_days = payload["duration_days"]
+            amount = payload["amount"]
+            currency = payload["currency"]
         except Exception:
             await callback_query.answer(payment_invalid_selection_text(), show_alert=True)
             return
@@ -289,15 +219,9 @@ def register_payment_handlers(dp, bot, payment_service, repo):
                 user_id=callback_query.from_user.id,
                 plan_code=plan_code or "standard",
             )
-            payment_keyboard = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text=btn_pay_text(), url=invoice.bot_invoice_url)],
-                [InlineKeyboardButton(text=btn_check_payment_text(), callback_data=f"check_{invoice.invoice_id}")],
-                [InlineKeyboardButton(text=btn_back_text(), callback_data="payment_standard")],
-                [InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")],
-            ])
             await callback_query.message.edit_text(
                 payment_invoice_created_text(amount, currency),
-                reply_markup=payment_keyboard,
+                reply_markup=build_crypto_invoice_keyboard(invoice.bot_invoice_url, invoice.invoice_id, "payment_standard"),
             )
         except Exception as e:
             logging.error(f"Error creating invoice: {e}")
@@ -411,15 +335,9 @@ def register_payment_handlers(dp, bot, payment_service, repo):
                 user_id=callback_query.from_user.id,
                 plan_code="standard",
             )
-            payment_keyboard = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text=btn_pay_text(), url=invoice.bot_invoice_url)],
-                [InlineKeyboardButton(text=btn_check_payment_text(), callback_data=f"check_{invoice.invoice_id}")],
-                [InlineKeyboardButton(text=btn_back_text(), callback_data="crypto_subscribe")],
-                [InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")],
-            ])
             await callback_query.message.edit_text(
                 payment_invoice_created_text(amount, currency),
-                reply_markup=payment_keyboard,
+                reply_markup=build_crypto_invoice_keyboard(invoice.bot_invoice_url, invoice.invoice_id, "crypto_subscribe"),
             )
         except Exception as e:
             logging.error(f"Error creating invoice: {e}")
@@ -443,15 +361,10 @@ def register_payment_handlers(dp, bot, payment_service, repo):
                 await callback_query.answer(payment_check_already_text(), show_alert=True)
                 return
 
-            payload = invoice.payload
-            parts = payload.split(":")
-            if len(parts) == 4 and parts[0] == "user":
-                user_id = int(parts[1])
-                duration_days = int(parts[2])
-                plan_code = parts[3]
-            else:
-                user_id, duration_days = map(int, payload.split(":"))
-                plan_code = "standard"
+            payload = parse_crypto_invoice_payload(invoice.payload)
+            user_id = payload["user_id"]
+            duration_days = payload["duration_days"]
+            plan_code = payload["plan_code"]
             payment_service.apply_user_subscription(user_id, duration_days, plan_code)
             repo.record_payment_event(
                 provider="cryptopay",

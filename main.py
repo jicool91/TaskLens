@@ -126,6 +126,7 @@ limits_service = LimitsService(
     config.PAID_TIER_LIMIT,
     config.PRO_TIER_LIMIT,
     config.GROUP_TIER_LIMIT,
+    repo=repo,
 )
 
 # --- Bot commands setup (for the menu) ---
@@ -265,4 +266,3 @@ if __name__ == "__main__":
         logging.info("Bot stopped by user.")
     except Exception as e:
         logging.error(f"An unexpected error occurred: {e}")
-stats_store = ModelStatsStore(config.REDIS_URL)

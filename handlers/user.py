@@ -88,12 +88,14 @@ def register_user_handlers(
         user_data = repo.get_user(user.id)
         if user_data:
             today = datetime.now().date()
+            raw_status = user_data.get("status") or "free"
+            status, plan_code, is_active = limits_service.resolve_user_status(user_data)
             requests_today = limits_service.get_requests_today(user_data, "private")
-            limit = limits_service.get_limit_for_status(user_data["status"], user_data.get("plan_code"))
+            limit = limits_service.get_limit_for_status(status, plan_code)
             effective_limit = limits_service.get_effective_limit(user_data, "private")
             bonus_today = effective_limit - limit
             status_message = status_free_text(requests_today, effective_limit)
-            if user_data["status"] == "paid" and user_data["subscribed_until"]:
+            if raw_status == "paid" and user_data.get("subscribed_until"):
                 expiry_raw = user_data["subscribed_until"]
                 if isinstance(expiry_raw, datetime):
                     expiry_date = expiry_raw.date()
@@ -102,10 +104,10 @@ def register_user_handlers(
                 else:
                     expiry_date = datetime.fromisoformat(expiry_raw).date()
                 remaining_days = (expiry_date - today).days
-                if remaining_days >= 0:
+                if is_active and remaining_days >= 0:
                     status_message = status_paid_text(expiry_date.isoformat(), remaining_days, effective_limit)
                 else:
-                    status_message = subscription_expired_text()
+                    status_message = f"{subscription_expired_text()}\n{status_free_text(requests_today, effective_limit)}"
             if bonus_today > 0:
                 status_message += bonus_line_text(bonus_today)
             extra_requests = int(user_data.get("extra_requests") or 0)
@@ -139,7 +141,23 @@ def register_user_handlers(
         )
 
         try:
-            selected_ai_service = _resolve_ai_service(message.from_user)
+            user = message.from_user
+            allowance = limits_service.check_allowance(user.id, "group", chat_id=message.chat.id)
+            if not allowance.allowed:
+                logging.warning("Limit reached user_id=%s chat_type=%s", user.id, message.chat.type)
+                from utils.keyboards import build_subscribe_keyboard
+                user_data = repo.get_user(user.id) or {}
+                include_topup = user_data.get("status") == "paid" and user_data.get("plan_code") == "pro"
+                await message.reply(
+                    limit_reached_text(),
+                    reply_markup=build_subscribe_keyboard(config.BONUS_REQUESTS, include_topup=include_topup),
+                )
+                return
+
+            if allowance.group_plan_active:
+                selected_ai_service = get_ai_service("paid")
+            else:
+                selected_ai_service = _resolve_ai_service(user)
             if not selected_ai_service.is_ready():
                 await message.reply(ai_unavailable_text())
                 return
@@ -157,7 +175,10 @@ def register_user_handlers(
                 command_label="/translate",
                 update_context=False,
                 increment_count=True,
+                effective_limit=allowance.limit,
+                consume_extra=allowance.consume_extra,
                 placeholder_text=translate_placeholder_text(),
+                allowance=allowance,
             )
         except Exception as e:
             logging.error(f"Error during /translate command for message {original_message.message_id}: {e}")
@@ -208,8 +229,9 @@ def register_user_handlers(
         repo.add_or_update_user(user.id, user.username, user.first_name)
         selected_ai_service = _resolve_ai_service(user)
 
-        allowance = limits_service.check_allowance(user.id, message.chat.type)
-        if not allowance["allowed"]:
+        chat_id = message.chat.id if is_reply_to_bot_ask else None
+        allowance = limits_service.check_allowance(user.id, message.chat.type, chat_id=chat_id)
+        if not allowance.allowed:
             logging.warning("Limit reached user_id=%s chat_type=%s", user.id, message.chat.type)
             from utils.keyboards import build_subscribe_keyboard
             user_data = repo.get_user(user.id) or {}
@@ -234,9 +256,10 @@ def register_user_handlers(
             command_label="message",
             update_context=True,
             increment_count=True,
-            effective_limit=allowance["limit"],
-            consume_extra=allowance["consume_extra"],
+            effective_limit=allowance.limit,
+            consume_extra=allowance.consume_extra,
             placeholder_text=reply_placeholder_text(),
+            allowance=allowance,
         )
 
     @dp.callback_query(lambda c: c.data == "bonus_requests")

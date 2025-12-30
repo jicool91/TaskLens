@@ -1,6 +1,7 @@
 import logging
 import os
 import sqlite3
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 try:
@@ -16,6 +17,231 @@ USE_POSTGRES = bool(DATABASE_URL)
 PG_POOL_MIN = int(os.getenv("PG_POOL_MIN", "1"))
 PG_POOL_MAX = int(os.getenv("PG_POOL_MAX", "5"))
 _pg_pool = None
+
+
+@dataclass(frozen=True)
+class ColumnDef:
+    name: str
+    pg_type: str
+    sqlite_type: str
+    pg_default: str | None = None
+    sqlite_default: str | None = None
+    pg_constraints: str | None = None
+    sqlite_constraints: str | None = None
+
+
+@dataclass(frozen=True)
+class TableDef:
+    name: str
+    columns: tuple[ColumnDef, ...]
+    constraints: tuple[str, ...] = ()
+
+
+def _column_sql(col: ColumnDef, db: str) -> str:
+    col_type = col.pg_type if db == "pg" else col.sqlite_type
+    constraints = col.pg_constraints if db == "pg" else col.sqlite_constraints
+    default = col.pg_default if db == "pg" else col.sqlite_default
+    parts = [col.name, col_type]
+    if constraints:
+        parts.append(constraints)
+    if default:
+        parts.append(f"DEFAULT {default}")
+    return " ".join(parts)
+
+
+def _create_table_sql(table: TableDef, db: str) -> str:
+    columns_sql = ",\n                        ".join(_column_sql(col, db) for col in table.columns)
+    constraints_sql = ""
+    if table.constraints:
+        constraints_sql = ",\n                        " + ",\n                        ".join(table.constraints)
+    return f"""
+                    CREATE TABLE IF NOT EXISTS {table.name} (
+                        {columns_sql}{constraints_sql}
+                    );
+                    """
+
+
+def _ensure_columns_postgres(conn, table: str, columns: tuple[ColumnDef, ...]) -> None:
+    with conn.cursor() as c:
+        for col in columns:
+            default = f" DEFAULT {col.pg_default}" if col.pg_default else ""
+            c.execute(
+                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col.name} {col.pg_type}{default};"
+            )
+
+
+def _ensure_columns_sqlite(conn, table: str, columns: tuple[ColumnDef, ...]) -> None:
+    c = conn.cursor()
+    c.execute(f"PRAGMA table_info({table});")
+    existing = {row[1] for row in c.fetchall()}
+    for col in columns:
+        if col.name in existing:
+            continue
+        default = f" DEFAULT {col.sqlite_default}" if col.sqlite_default else ""
+        c.execute(f"ALTER TABLE {table} ADD COLUMN {col.name} {col.sqlite_type}{default};")
+
+
+USERS_TABLE = TableDef(
+    name="users",
+    columns=(
+        ColumnDef("user_id", "BIGINT", "INTEGER", pg_constraints="PRIMARY KEY", sqlite_constraints="PRIMARY KEY"),
+        ColumnDef("username", "TEXT", "TEXT"),
+        ColumnDef("username_lower", "TEXT", "TEXT"),
+        ColumnDef("first_name", "TEXT", "TEXT"),
+        ColumnDef("status", "TEXT", "TEXT", pg_default="'free'", sqlite_default="'free'"),
+        ColumnDef("plan_code", "TEXT", "TEXT", pg_default="'standard'", sqlite_default="'standard'"),
+        ColumnDef("referred_by", "BIGINT", "INTEGER"),
+        ColumnDef("referral_bonus_granted", "BOOLEAN", "INTEGER", pg_default="FALSE", sqlite_default="0"),
+        ColumnDef("referrals_count", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("daily_requests", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("last_request_date", "DATE", "TEXT"),
+        ColumnDef("daily_requests_private", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("last_request_date_private", "DATE", "TEXT"),
+        ColumnDef("daily_requests_group", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("last_request_date_group", "DATE", "TEXT"),
+        ColumnDef("bonus_requests", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("bonus_date", "DATE", "TEXT"),
+        ColumnDef("extra_requests", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("subscribed_until", "DATE", "TEXT"),
+        ColumnDef(
+            "created_at",
+            "TIMESTAMP",
+            "TEXT",
+            pg_default="NOW()",
+            sqlite_default="(datetime('now', 'localtime'))",
+        ),
+    ),
+)
+
+DAILY_STATS_TABLE = TableDef(
+    name="daily_stats",
+    columns=(
+        ColumnDef("date", "DATE", "TEXT", pg_constraints="PRIMARY KEY", sqlite_constraints="PRIMARY KEY"),
+        ColumnDef("prompt_tokens", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("completion_tokens", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("total_cost", "DOUBLE PRECISION", "REAL", pg_default="0.0", sqlite_default="0.0"),
+        ColumnDef("paid_prompt_tokens", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("paid_completion_tokens", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("paid_cost", "DOUBLE PRECISION", "REAL", pg_default="0.0", sqlite_default="0.0"),
+        ColumnDef("free_prompt_tokens", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("free_completion_tokens", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("total_requests", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("paid_requests", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("free_requests", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("provider_openrouter_requests", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("provider_gemini_requests", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+    ),
+)
+
+GROUP_MESSAGES_TABLE = TableDef(
+    name="group_messages",
+    columns=(
+        ColumnDef("message_id", "BIGINT", "INTEGER"),
+        ColumnDef("chat_id", "BIGINT", "INTEGER"),
+        ColumnDef("user_id", "BIGINT", "INTEGER"),
+        ColumnDef("username", "TEXT", "TEXT"),
+        ColumnDef("message_text", "TEXT", "TEXT"),
+        ColumnDef("timestamp", "TEXT", "TEXT"),
+    ),
+    constraints=("PRIMARY KEY (chat_id, message_id)",),
+)
+
+GROUP_SUBSCRIPTIONS_TABLE = TableDef(
+    name="group_subscriptions",
+    columns=(
+        ColumnDef("chat_id", "BIGINT", "INTEGER", pg_constraints="PRIMARY KEY", sqlite_constraints="PRIMARY KEY"),
+        ColumnDef("status", "TEXT", "TEXT", pg_default="'free'", sqlite_default="'free'"),
+        ColumnDef("plan_code", "TEXT", "TEXT", pg_default="'group_standard'", sqlite_default="'group_standard'"),
+        ColumnDef("daily_requests", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
+        ColumnDef("last_request_date", "DATE", "TEXT"),
+        ColumnDef("subscribed_until", "DATE", "TEXT"),
+        ColumnDef(
+            "created_at",
+            "TIMESTAMP",
+            "TEXT",
+            pg_default="NOW()",
+            sqlite_default="(datetime('now', 'localtime'))",
+        ),
+    ),
+)
+
+PROCESSED_PAYMENTS_TABLE = TableDef(
+    name="processed_payments",
+    columns=(
+        ColumnDef("provider", "TEXT", "TEXT"),
+        ColumnDef("payment_id", "TEXT", "TEXT"),
+        ColumnDef(
+            "created_at",
+            "TIMESTAMP",
+            "TEXT",
+            pg_default="NOW()",
+            sqlite_default="(datetime('now', 'localtime'))",
+        ),
+    ),
+    constraints=("PRIMARY KEY (provider, payment_id)",),
+)
+
+PAYMENT_EVENTS_TABLE = TableDef(
+    name="payment_events",
+    columns=(
+        ColumnDef(
+            "id",
+            "BIGSERIAL",
+            "INTEGER",
+            pg_constraints="PRIMARY KEY",
+            sqlite_constraints="PRIMARY KEY AUTOINCREMENT",
+        ),
+        ColumnDef("provider", "TEXT", "TEXT"),
+        ColumnDef("amount", "DOUBLE PRECISION", "REAL"),
+        ColumnDef("currency", "TEXT", "TEXT"),
+        ColumnDef("user_id", "BIGINT", "INTEGER"),
+        ColumnDef("chat_id", "BIGINT", "INTEGER"),
+        ColumnDef("target_type", "TEXT", "TEXT"),
+        ColumnDef("plan_code", "TEXT", "TEXT"),
+        ColumnDef(
+            "created_at",
+            "TIMESTAMP",
+            "TEXT",
+            pg_default="NOW()",
+            sqlite_default="(datetime('now', 'localtime'))",
+        ),
+    ),
+)
+
+PAYMENT_STATUSES_TABLE = TableDef(
+    name="payment_statuses",
+    columns=(
+        ColumnDef("provider", "TEXT", "TEXT"),
+        ColumnDef("payment_id", "TEXT", "TEXT"),
+        ColumnDef("status", "TEXT", "TEXT"),
+        ColumnDef(
+            "created_at",
+            "TIMESTAMP",
+            "TEXT",
+            pg_default="NOW()",
+            sqlite_default="(datetime('now', 'localtime'))",
+        ),
+        ColumnDef(
+            "updated_at",
+            "TIMESTAMP",
+            "TEXT",
+            pg_default="NOW()",
+            sqlite_default="(datetime('now', 'localtime'))",
+        ),
+        ColumnDef("expires_at", "TIMESTAMP", "TEXT"),
+    ),
+    constraints=("PRIMARY KEY (provider, payment_id)",),
+)
+
+ALL_TABLES = (
+    USERS_TABLE,
+    DAILY_STATS_TABLE,
+    GROUP_MESSAGES_TABLE,
+    GROUP_SUBSCRIPTIONS_TABLE,
+    PROCESSED_PAYMENTS_TABLE,
+    PAYMENT_EVENTS_TABLE,
+    PAYMENT_STATUSES_TABLE,
+)
 
 
 def _get_pg_pool():
@@ -80,44 +306,10 @@ def setup_database():
     try:
         if USE_POSTGRES:
             with conn.cursor() as c:
-                c.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS users (
-                        user_id BIGINT PRIMARY KEY,
-                        username TEXT,
-                        username_lower TEXT,
-                        first_name TEXT,
-                        status TEXT DEFAULT 'free',
-                        plan_code TEXT DEFAULT 'standard',
-                        referred_by BIGINT,
-                        referral_bonus_granted BOOLEAN DEFAULT FALSE,
-                        referrals_count INTEGER DEFAULT 0,
-                        daily_requests INTEGER DEFAULT 0,
-                        last_request_date DATE,
-                        daily_requests_private INTEGER DEFAULT 0,
-                        last_request_date_private DATE,
-                        daily_requests_group INTEGER DEFAULT 0,
-                        last_request_date_group DATE,
-                        bonus_requests INTEGER DEFAULT 0,
-                        bonus_date DATE,
-                        extra_requests INTEGER DEFAULT 0,
-                        subscribed_until DATE,
-                        created_at TIMESTAMP DEFAULT NOW()
-                    );
-                    """
-                )
-                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS username_lower TEXT;")
-                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_code TEXT DEFAULT 'standard';")
-                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by BIGINT;")
-                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_bonus_granted BOOLEAN DEFAULT FALSE;")
-                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS referrals_count INTEGER DEFAULT 0;")
-                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_requests INTEGER DEFAULT 0;")
-                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_date DATE;")
-                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_requests_private INTEGER DEFAULT 0;")
-                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_request_date_private DATE;")
-                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_requests_group INTEGER DEFAULT 0;")
-                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_request_date_group DATE;")
-                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS extra_requests INTEGER DEFAULT 0;")
+                for table in ALL_TABLES:
+                    c.execute(_create_table_sql(table, "pg"))
+                for table in ALL_TABLES:
+                    _ensure_columns_postgres(conn, table.name, table.columns)
                 c.execute("UPDATE users SET username_lower = lower(username) WHERE username_lower IS NULL AND username IS NOT NULL;")
                 c.execute(
                     """
@@ -127,37 +319,6 @@ def setup_database():
                     WHERE daily_requests_private IS NULL OR last_request_date_private IS NULL;
                     """
                 )
-
-                c.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS daily_stats (
-                        date DATE PRIMARY KEY,
-                        prompt_tokens INTEGER DEFAULT 0,
-                        completion_tokens INTEGER DEFAULT 0,
-                        total_cost DOUBLE PRECISION DEFAULT 0.0,
-                        paid_prompt_tokens INTEGER DEFAULT 0,
-                        paid_completion_tokens INTEGER DEFAULT 0,
-                        paid_cost DOUBLE PRECISION DEFAULT 0.0,
-                        free_prompt_tokens INTEGER DEFAULT 0,
-                        free_completion_tokens INTEGER DEFAULT 0,
-                        total_requests INTEGER DEFAULT 0,
-                        paid_requests INTEGER DEFAULT 0,
-                        free_requests INTEGER DEFAULT 0,
-                        provider_openrouter_requests INTEGER DEFAULT 0,
-                        provider_gemini_requests INTEGER DEFAULT 0
-                    );
-                    """
-                )
-                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS paid_prompt_tokens INTEGER DEFAULT 0;")
-                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS paid_completion_tokens INTEGER DEFAULT 0;")
-                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS paid_cost DOUBLE PRECISION DEFAULT 0.0;")
-                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS free_prompt_tokens INTEGER DEFAULT 0;")
-                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS free_completion_tokens INTEGER DEFAULT 0;")
-                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS total_requests INTEGER DEFAULT 0;")
-                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS paid_requests INTEGER DEFAULT 0;")
-                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS free_requests INTEGER DEFAULT 0;")
-                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS provider_openrouter_requests INTEGER DEFAULT 0;")
-                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS provider_gemini_requests INTEGER DEFAULT 0;")
                 c.execute(
                     """
                     UPDATE daily_stats
@@ -167,125 +328,12 @@ def setup_database():
                     WHERE paid_prompt_tokens IS NULL OR paid_completion_tokens IS NULL OR paid_cost IS NULL;
                     """
                 )
-                c.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS group_messages (
-                        message_id BIGINT,
-                        chat_id BIGINT,
-                        user_id BIGINT,
-                        username TEXT,
-                        message_text TEXT,
-                        timestamp TEXT,
-                        PRIMARY KEY (chat_id, message_id)
-                    );
-                    """
-                )
-                c.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS group_subscriptions (
-                        chat_id BIGINT PRIMARY KEY,
-                        status TEXT DEFAULT 'free',
-                        plan_code TEXT DEFAULT 'group_standard',
-                        daily_requests INTEGER DEFAULT 0,
-                        last_request_date DATE,
-                        subscribed_until DATE,
-                        created_at TIMESTAMP DEFAULT NOW()
-                    );
-                    """
-                )
-                c.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS processed_payments (
-                        provider TEXT,
-                        payment_id TEXT,
-                        created_at TIMESTAMP DEFAULT NOW(),
-                        PRIMARY KEY (provider, payment_id)
-                    );
-                    """
-                )
-                c.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS payment_events (
-                        id BIGSERIAL PRIMARY KEY,
-                        provider TEXT,
-                        amount DOUBLE PRECISION,
-                        currency TEXT,
-                        user_id BIGINT,
-                        chat_id BIGINT,
-                        target_type TEXT,
-                        plan_code TEXT,
-                        created_at TIMESTAMP DEFAULT NOW()
-                    );
-                    """
-                )
-                c.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS payment_statuses (
-                        provider TEXT,
-                        payment_id TEXT,
-                        status TEXT,
-                        created_at TIMESTAMP DEFAULT NOW(),
-                        updated_at TIMESTAMP DEFAULT NOW(),
-                        expires_at TIMESTAMP,
-                        PRIMARY KEY (provider, payment_id)
-                    );
-                    """
-                )
             conn.commit()
         else:
             c = conn.cursor()
-            c.execute(
-                """
-                CREATE TABLE IF NOT EXISTS users (
-                    user_id INTEGER PRIMARY KEY,
-                    username TEXT,
-                    username_lower TEXT,
-                    first_name TEXT,
-                    status TEXT DEFAULT 'free',
-                    plan_code TEXT DEFAULT 'standard',
-                    referred_by INTEGER,
-                    referral_bonus_granted INTEGER DEFAULT 0,
-                    referrals_count INTEGER DEFAULT 0,
-                    daily_requests INTEGER DEFAULT 0,
-                    last_request_date TEXT,
-                    daily_requests_private INTEGER DEFAULT 0,
-                    last_request_date_private TEXT,
-                    daily_requests_group INTEGER DEFAULT 0,
-                    last_request_date_group TEXT,
-                    bonus_requests INTEGER DEFAULT 0,
-                    bonus_date TEXT,
-                    extra_requests INTEGER DEFAULT 0,
-                    subscribed_until TEXT,
-                    created_at TEXT DEFAULT (datetime('now', 'localtime'))
-                );
-                """
-            )
-            c.execute("PRAGMA table_info(users);")
-            columns = {row[1] for row in c.fetchall()}
-            if "username_lower" not in columns:
-                c.execute("ALTER TABLE users ADD COLUMN username_lower TEXT;")
-            if "plan_code" not in columns:
-                c.execute("ALTER TABLE users ADD COLUMN plan_code TEXT DEFAULT 'standard';")
-            if "referred_by" not in columns:
-                c.execute("ALTER TABLE users ADD COLUMN referred_by INTEGER;")
-            if "referral_bonus_granted" not in columns:
-                c.execute("ALTER TABLE users ADD COLUMN referral_bonus_granted INTEGER DEFAULT 0;")
-            if "referrals_count" not in columns:
-                c.execute("ALTER TABLE users ADD COLUMN referrals_count INTEGER DEFAULT 0;")
-            if "bonus_requests" not in columns:
-                c.execute("ALTER TABLE users ADD COLUMN bonus_requests INTEGER DEFAULT 0;")
-            if "bonus_date" not in columns:
-                c.execute("ALTER TABLE users ADD COLUMN bonus_date TEXT;")
-            if "daily_requests_private" not in columns:
-                c.execute("ALTER TABLE users ADD COLUMN daily_requests_private INTEGER DEFAULT 0;")
-            if "last_request_date_private" not in columns:
-                c.execute("ALTER TABLE users ADD COLUMN last_request_date_private TEXT;")
-            if "daily_requests_group" not in columns:
-                c.execute("ALTER TABLE users ADD COLUMN daily_requests_group INTEGER DEFAULT 0;")
-            if "last_request_date_group" not in columns:
-                c.execute("ALTER TABLE users ADD COLUMN last_request_date_group TEXT;")
-            if "extra_requests" not in columns:
-                c.execute("ALTER TABLE users ADD COLUMN extra_requests INTEGER DEFAULT 0;")
+            for table in ALL_TABLES:
+                c.execute(_create_table_sql(table, "sqlite"))
+                _ensure_columns_sqlite(conn, table.name, table.columns)
             c.execute("UPDATE users SET username_lower = lower(username) WHERE username_lower IS NULL AND username IS NOT NULL;")
             c.execute(
                 """
@@ -297,117 +345,11 @@ def setup_database():
             )
             c.execute(
                 """
-                CREATE TABLE IF NOT EXISTS daily_stats (
-                    date TEXT PRIMARY KEY,
-                    prompt_tokens INTEGER DEFAULT 0,
-                    completion_tokens INTEGER DEFAULT 0,
-                    total_cost REAL DEFAULT 0.0,
-                    paid_prompt_tokens INTEGER DEFAULT 0,
-                    paid_completion_tokens INTEGER DEFAULT 0,
-                    paid_cost REAL DEFAULT 0.0,
-                    free_prompt_tokens INTEGER DEFAULT 0,
-                    free_completion_tokens INTEGER DEFAULT 0,
-                    total_requests INTEGER DEFAULT 0,
-                    paid_requests INTEGER DEFAULT 0,
-                    free_requests INTEGER DEFAULT 0,
-                    provider_openrouter_requests INTEGER DEFAULT 0,
-                    provider_gemini_requests INTEGER DEFAULT 0
-                );
-                """
-            )
-            c.execute("PRAGMA table_info(daily_stats);")
-            stats_columns = {row[1] for row in c.fetchall()}
-            if "paid_prompt_tokens" not in stats_columns:
-                c.execute("ALTER TABLE daily_stats ADD COLUMN paid_prompt_tokens INTEGER DEFAULT 0;")
-            if "paid_completion_tokens" not in stats_columns:
-                c.execute("ALTER TABLE daily_stats ADD COLUMN paid_completion_tokens INTEGER DEFAULT 0;")
-            if "paid_cost" not in stats_columns:
-                c.execute("ALTER TABLE daily_stats ADD COLUMN paid_cost REAL DEFAULT 0.0;")
-            if "free_prompt_tokens" not in stats_columns:
-                c.execute("ALTER TABLE daily_stats ADD COLUMN free_prompt_tokens INTEGER DEFAULT 0;")
-            if "free_completion_tokens" not in stats_columns:
-                c.execute("ALTER TABLE daily_stats ADD COLUMN free_completion_tokens INTEGER DEFAULT 0;")
-            if "total_requests" not in stats_columns:
-                c.execute("ALTER TABLE daily_stats ADD COLUMN total_requests INTEGER DEFAULT 0;")
-            if "paid_requests" not in stats_columns:
-                c.execute("ALTER TABLE daily_stats ADD COLUMN paid_requests INTEGER DEFAULT 0;")
-            if "free_requests" not in stats_columns:
-                c.execute("ALTER TABLE daily_stats ADD COLUMN free_requests INTEGER DEFAULT 0;")
-            if "provider_openrouter_requests" not in stats_columns:
-                c.execute("ALTER TABLE daily_stats ADD COLUMN provider_openrouter_requests INTEGER DEFAULT 0;")
-            if "provider_gemini_requests" not in stats_columns:
-                c.execute("ALTER TABLE daily_stats ADD COLUMN provider_gemini_requests INTEGER DEFAULT 0;")
-            c.execute(
-                """
                 UPDATE daily_stats
                 SET paid_prompt_tokens = COALESCE(paid_prompt_tokens, prompt_tokens),
                     paid_completion_tokens = COALESCE(paid_completion_tokens, completion_tokens),
                     paid_cost = COALESCE(paid_cost, total_cost)
                 WHERE paid_prompt_tokens IS NULL OR paid_completion_tokens IS NULL OR paid_cost IS NULL;
-                """
-            )
-            c.execute(
-                """
-                CREATE TABLE IF NOT EXISTS group_messages (
-                    message_id INTEGER,
-                    chat_id INTEGER,
-                    user_id INTEGER,
-                    username TEXT,
-                    message_text TEXT,
-                    timestamp TEXT,
-                    PRIMARY KEY (chat_id, message_id)
-                );
-                """
-            )
-            c.execute(
-                """
-                CREATE TABLE IF NOT EXISTS group_subscriptions (
-                    chat_id INTEGER PRIMARY KEY,
-                    status TEXT DEFAULT 'free',
-                    plan_code TEXT DEFAULT 'group_standard',
-                    daily_requests INTEGER DEFAULT 0,
-                    last_request_date TEXT,
-                    subscribed_until TEXT,
-                    created_at TEXT DEFAULT (datetime('now', 'localtime'))
-                );
-                """
-            )
-            c.execute(
-                """
-                CREATE TABLE IF NOT EXISTS processed_payments (
-                    provider TEXT,
-                    payment_id TEXT,
-                    created_at TEXT DEFAULT (datetime('now', 'localtime')),
-                    PRIMARY KEY (provider, payment_id)
-                );
-                """
-            )
-            c.execute(
-                """
-                CREATE TABLE IF NOT EXISTS payment_events (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    provider TEXT,
-                    amount REAL,
-                    currency TEXT,
-                    user_id INTEGER,
-                    chat_id INTEGER,
-                    target_type TEXT,
-                    plan_code TEXT,
-                    created_at TEXT DEFAULT (datetime('now', 'localtime'))
-                );
-                """
-            )
-            c.execute(
-                """
-                CREATE TABLE IF NOT EXISTS payment_statuses (
-                    provider TEXT,
-                    payment_id TEXT,
-                    status TEXT,
-                    created_at TEXT DEFAULT (datetime('now', 'localtime')),
-                    updated_at TEXT DEFAULT (datetime('now', 'localtime')),
-                    expires_at TEXT,
-                    PRIMARY KEY (provider, payment_id)
-                );
                 """
             )
             conn.commit()

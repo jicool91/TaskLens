@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from aiogram.types import LabeledPrice
 
 import database
+from services.payment_payloads import build_stars_payload, parse_stars_payload
 
 
 class PaymentService:
@@ -21,12 +22,21 @@ class PaymentService:
         extra_requests: int | None = None,
     ) -> str:
         if target_type == "topup":
-            payload = f"stars:topup:{target_id}:{extra_requests}"
+            payload = build_stars_payload(
+                target_type="topup",
+                target_id=target_id,
+                extra_requests=extra_requests,
+            )
             title = "Пакет запросов"
             description = f"Разовый пакет на {extra_requests} запросов."
             label = f"Пакет {extra_requests} запросов"
         else:
-            payload = f"stars:{target_type}:{target_id}:{duration_days}:{plan_code or 'standard'}"
+            payload = build_stars_payload(
+                target_type=target_type,
+                target_id=target_id,
+                duration_days=duration_days,
+                plan_code=plan_code,
+            )
             title = "Премиум подписка"
             description = f"Оплата подписки на {duration_days} дней."
             label = f"Подписка на {duration_days} дней"
@@ -43,22 +53,7 @@ class PaymentService:
         return link
 
     def parse_stars_payload(self, payload: str):
-        if payload.startswith("stars:"):
-            parts = payload.split(":")
-            if len(parts) >= 3 and parts[1] == "topup":
-                return {"type": "topup", "user_id": int(parts[2]), "extra_requests": int(parts[3])}
-            if len(parts) >= 5:
-                return {
-                    "type": parts[1],
-                    "target_id": int(parts[2]),
-                    "duration_days": int(parts[3]),
-                    "plan_code": parts[4],
-                }
-        # Backward compatibility: stars_<duration>_<user_id>
-        if payload.startswith("stars_"):
-            _, duration_days_str, user_id_str = payload.split("_")
-            return {"type": "user", "target_id": int(user_id_str), "duration_days": int(duration_days_str), "plan_code": "standard"}
-        raise ValueError("Invalid stars payload")
+        return parse_stars_payload(payload)
 
     def apply_user_subscription(self, user_id: int, duration_days: int, plan_code: str):
         database.update_user_subscription(user_id, "paid", duration_days, plan_code=plan_code)
