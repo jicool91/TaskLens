@@ -19,11 +19,13 @@ def build_subscribe_keyboard(bonus_requests: int | None = None, include_topup: b
 def build_summary_keyboard() -> InlineKeyboardMarkup:
     rows = [
         [InlineKeyboardButton(text="🟢 С последнего моего сообщения", callback_data="summary_since_me")],
+        [InlineKeyboardButton(text="⏱ Количество часов", callback_data="summary_label_hours")],
         [
             InlineKeyboardButton(text="⏱ 1 час", callback_data="summary_1h"),
             InlineKeyboardButton(text="🕒 3 часа", callback_data="summary_3h"),
         ],
         [InlineKeyboardButton(text="🕕 6 часов", callback_data="summary_6h")],
+        [InlineKeyboardButton(text="📌 Количество сообщений", callback_data="summary_label_msgs")],
         [
             InlineKeyboardButton(text="📌 Последние 50", callback_data="summary_last_50"),
             InlineKeyboardButton(text="📌 Последние 100", callback_data="summary_last_100"),

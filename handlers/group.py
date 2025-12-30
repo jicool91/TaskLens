@@ -210,6 +210,9 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
         user = callback_query.from_user
         repo.add_or_update_user(user.id, user.username, user.first_name)
         data = callback_query.data
+        if data in {"summary_label_hours", "summary_label_msgs"}:
+            await callback_query.answer()
+            return
         if data == "summary_since_me":
             await _run_summary(callback_query.message, user, "since_me", None)
         elif data.startswith("summary_last_"):
