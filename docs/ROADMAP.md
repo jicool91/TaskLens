@@ -4,6 +4,15 @@
 
 ---
 
+## Текущий статус (обновлено)
+- Перестроен flow оплаты: Standard → PRO → пакеты (апсейл по боли).
+- Лимиты: free 10, standard 30, pro 60, group 150 запросов/день.
+- Рефералка: `/invite`, бонус за оплату приглашенного.
+- Админ‑метрики: доходы (Stars/USDT), ARPU/ARPPU, cost/request.
+- Групповые тарифы доступны только в группе, персональные — в личке.
+
+---
+
 ## Ось целей (North Star)
 - Рост активных пользователей (WAU/MAU) при контроле COGS (LLM‑стоимости).
 - Конверсия в оплату без деградации качества ответа.
@@ -120,4 +129,3 @@
 - Conversion: free → paid, trial → paid.
 - Retention: D7/D30, DAU/WAU.
 - Unit economics: cost/response, gross margin per user.
-

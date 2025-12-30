@@ -46,3 +46,11 @@
 - Bot runs with Postgres/Redis, hybrid LLM routing, paid/free accounting.
 - Commands and admin menu working.
 - Daily stats split by paid/free models.
+
+## Latest Changes
+- Перестроен flow подписок: Standard → PRO → пакеты (апсейл по лимиту).
+- Обновлены лимиты: free 10 / standard 30 / pro 60 / group 150.
+- Групповые тарифы доступны в группах, персональные — в личке.
+- Добавлены бейджи тарифов (Тест/Рекомендуем/Выгодно/Быстро/Максимум).
+- Рефералка: `/invite`, бонус за оплату приглашенного пользователя.
+- Админ‑статистика: выручка (Stars/USDT), ARPU/ARPPU, cost/request.
