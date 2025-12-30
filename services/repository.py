@@ -52,3 +52,24 @@ class Repository:
 
     def get_group_requests_today(self, chat_id: int) -> int:
         return database.get_group_requests_today(chat_id)
+
+    def set_referrer(self, user_id: int, referrer_id: int):
+        return database.set_referrer(user_id, referrer_id)
+
+    def get_referrer_info(self, user_id: int):
+        return database.get_referrer_info(user_id)
+
+    def mark_referral_bonus_granted(self, user_id: int):
+        return database.mark_referral_bonus_granted(user_id)
+
+    def increment_referrals_count(self, user_id: int):
+        return database.increment_referrals_count(user_id)
+
+    def record_payment_event(self, provider: str, amount: float, currency: str, user_id: int | None = None, chat_id: int | None = None, target_type: str | None = None, plan_code: str | None = None):
+        return database.record_payment_event(provider, amount, currency, user_id, chat_id, target_type, plan_code)
+
+    def get_revenue_today(self):
+        return database.get_revenue_today()
+
+    def get_paying_users_today(self) -> int:
+        return database.get_paying_users_today()

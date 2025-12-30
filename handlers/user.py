@@ -27,6 +27,7 @@ from utils.messages import (
     extra_requests_line_text,
     translate_placeholder_text,
     reply_placeholder_text,
+    invite_text,
 )
 
 
@@ -51,7 +52,21 @@ def register_user_handlers(
     @dp.message(CommandStart())
     async def send_welcome(message):
         repo.add_or_update_user(message.from_user.id, message.from_user.username, message.from_user.first_name)
+        try:
+            ref_arg = message.get_args() if hasattr(message, "get_args") else ""
+            if ref_arg:
+                ref_id = int(ref_arg)
+                if ref_id != message.from_user.id:
+                    repo.set_referrer(message.from_user.id, ref_id)
+        except Exception:
+            pass
         await message.reply(welcome_text())
+
+    @dp.message(Command("invite"))
+    async def invite_friend(message):
+        bot_info = await bot.get_me()
+        link = f"https://t.me/{bot_info.username}?start={message.from_user.id}"
+        await message.reply(invite_text(link, config.REFERRAL_BONUS_REQUESTS))
 
     @dp.message(Command("reset"))
     async def reset_conversation(message, state):
@@ -197,9 +212,11 @@ def register_user_handlers(
         if not allowance["allowed"]:
             logging.warning("Limit reached user_id=%s chat_type=%s", user.id, message.chat.type)
             from utils.keyboards import build_subscribe_keyboard
+            user_data = repo.get_user(user.id) or {}
+            include_topup = user_data.get("status") == "paid" and user_data.get("plan_code") == "pro"
             await message.reply(
                 limit_reached_text(),
-                reply_markup=build_subscribe_keyboard(config.BONUS_REQUESTS),
+                reply_markup=build_subscribe_keyboard(config.BONUS_REQUESTS, include_topup=include_topup),
             )
             return
 

@@ -47,9 +47,11 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
                 logging.warning("Limit reached user_id=%s chat_type=%s", user.id, message.chat.type)
                 from utils.keyboards import build_subscribe_keyboard
                 import config
+                user_data = repo.get_user(user.id) or {}
+                include_topup = user_data.get("status") == "paid" and user_data.get("plan_code") == "pro"
                 await message.reply(
                     limit_reached_text(),
-                    reply_markup=build_subscribe_keyboard(config.BONUS_REQUESTS),
+                    reply_markup=build_subscribe_keyboard(config.BONUS_REQUESTS, include_topup=include_topup),
                 )
                 return
             ok = await generate_and_send_reply(

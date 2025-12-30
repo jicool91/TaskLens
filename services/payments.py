@@ -82,8 +82,8 @@ class PaymentService:
     def get_status(self, provider: str, payment_id: str):
         return database.get_payment_status(provider, payment_id)
 
-    async def create_crypto_invoice(self, duration_days: int, amount: str, currency: str, user_id: int):
-        payload = f"user:{user_id}:{duration_days}:standard"
+    async def create_crypto_invoice(self, duration_days: int, amount: str, currency: str, user_id: int, plan_code: str = "standard"):
+        payload = f"user:{user_id}:{duration_days}:{plan_code}"
         invoice = await self._cryptopay.create_invoice(
             asset=currency,
             amount=float(amount),

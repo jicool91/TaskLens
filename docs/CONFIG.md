@@ -18,6 +18,7 @@
 - `LLM_PROVIDER` (`gemini`, `openrouter`, `hybrid`)
 - `FREE_TIER_LIMIT` / `PAID_TIER_LIMIT` (via `config.py` defaults)
 - `BONUS_REQUESTS`
+- `REFERRAL_BONUS_REQUESTS` (бонус за приглашенного пользователя)
 - `ADMIN_ID`
 - `REDIS_URL`
 - `CONTEXT_TTL_SECONDS`

@@ -134,6 +134,7 @@ async def set_user_menus(bot: Bot):
         BotCommand(command="subscribe", description="💎 Оформить подписку"),
         BotCommand(command="status", description="👤 Посмотреть статус"),
         BotCommand(command="reset", description="🔄 Начать новый диалог"),
+        BotCommand(command="invite", description="🎁 Пригласить друга"),
     ]
     try:
         logging.info("Setting private chat commands: count=%s commands=%s", len(private_chat_commands), [c.command for c in private_chat_commands])
@@ -147,6 +148,7 @@ async def set_user_menus(bot: Bot):
     group_chat_commands = [
         BotCommand(command="ask", description="❓ Задать вопрос AI (в группе)"),
         BotCommand(command="translate", description="🇬🇧 Перевести на английский"),
+        BotCommand(command="subscribe", description="💎 Тарифы и оплата"),
     ]
     try:
         logging.info("Setting group chat commands: count=%s commands=%s", len(group_chat_commands), [c.command for c in group_chat_commands])

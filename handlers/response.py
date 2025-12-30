@@ -32,7 +32,7 @@ async def generate_and_send_reply(
     increment_count: bool,
     effective_limit: int | None = None,
     consume_extra: bool = False,
-    placeholder_text: str,
+    placeholder_text: str = "",
 ):
     if not ai_service.is_ready():
         await reply_message.reply(ai_unavailable_text())

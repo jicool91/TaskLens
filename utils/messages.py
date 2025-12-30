@@ -73,8 +73,19 @@ def admin_invalid_days_text() -> str:
     return "Это не число. Введите количество дней."
 
 
-def payment_choose_method_text() -> str:
-    return "Выберите раздел оплаты:"
+def payment_choose_method_private_text() -> str:
+    return (
+        "Рекомендуемые тарифы (Standard).\n"
+        "Если нужен максимум — откройте PRO."
+    )
+
+
+def payment_choose_method_group_text() -> str:
+    return (
+        "Рекомендуемые тарифы (Standard).\n"
+        "Для чата выберите групповой тариф.\n"
+        "Если нужен максимум — откройте PRO."
+    )
 
 
 def payment_delete_failed_text() -> str:
@@ -98,15 +109,28 @@ def payment_stars_choose_text() -> str:
 
 
 def payment_personal_choose_text() -> str:
-    return "Выберите персональный тариф:"
+    return (
+        "Персональные тарифы:\n"
+        "• Standard — 30 запросов/день.\n"
+        "• PRO — 60 запросов/день и приоритет.\n"
+        "Фокус: скорость и качество ответов."
+    )
 
 
 def payment_group_choose_text() -> str:
-    return "Выберите групповой тариф:"
+    return (
+        "Групповой тариф (для чата):\n"
+        "• Общий лимит: 150 запросов/день.\n"
+        "• Приоритет и стабильные ответы."
+    )
 
 
 def payment_topup_choose_text() -> str:
-    return "Выберите разовый пакет запросов:"
+    return "Разовые пакеты: добавляют запросы сверх дневного лимита и не сгорают."
+
+
+def payment_method_choose_text() -> str:
+    return "Выберите способ оплаты:"
 
 
 def payment_invalid_selection_text() -> str:
@@ -185,6 +209,14 @@ def btn_crypto_text() -> str:
     return "🪙 Crypto (USDT)"
 
 
+def btn_stars_method_text() -> str:
+    return "⭐ Оплатить Stars"
+
+
+def btn_yookassa_method_text() -> str:
+    return "💳 Оплатить ЮKassa"
+
+
 def btn_cancel_text() -> str:
     return "❌ Отмена"
 
@@ -231,31 +263,31 @@ def _format_stars_price(stars: int) -> str:
 
 
 def plan_personal_week_text() -> str:
-    return f"Неделя (стандарт) - {_format_stars_price(69)}"
+    return f"Неделя (Standard) — Тест · {_format_stars_price(69)}"
 
 
 def plan_personal_month_text() -> str:
-    return f"Месяц (стандарт) - {_format_stars_price(299)}"
+    return f"Месяц (Standard) — Рекомендуем · {_format_stars_price(299)}"
 
 
 def plan_personal_quarter_text() -> str:
-    return f"Квартал (стандарт) - {_format_stars_price(799)}"
+    return f"Квартал (Standard) — Выгодно · {_format_stars_price(799)}"
 
 
 def plan_personal_pro_month_text() -> str:
-    return f"Месяц (PRO) - {_format_stars_price(499)}"
+    return f"Месяц (PRO) — Быстро · {_format_stars_price(499)}"
 
 
 def plan_personal_pro_quarter_text() -> str:
-    return f"Квартал (PRO) - {_format_stars_price(1299)}"
+    return f"Квартал (PRO) — Максимум · {_format_stars_price(1299)}"
 
 
 def plan_group_month_text() -> str:
-    return f"Группа (месяц) - {_format_stars_price(999)}"
+    return f"Группа (месяц) — Рекомендуем · {_format_stars_price(999)}"
 
 
 def plan_group_quarter_text() -> str:
-    return f"Группа (квартал) - {_format_stars_price(2499)}"
+    return f"Группа (квартал) — Выгодно · {_format_stars_price(2499)}"
 
 
 def plan_topup_50_text() -> str:
@@ -282,10 +314,17 @@ def admin_stats_text(stats: dict) -> str:
         f"🔢 Всего запросов: <b>{stats.get('total_requests_today', 0)}</b>\n"
         f"🆓 Бесплатных: <b>{stats.get('free_requests_today', 0)}</b>\n"
         f"💎 Платных: <b>{stats.get('paid_requests_today', 0)}</b>\n\n"
+        "<b>— Доходы за сегодня —</b>\n"
+        f"⭐ Stars: <b>{stats.get('stars_amount_today', 0):.0f}</b> (~{stats.get('stars_rub_today', 0):.0f} ₽)\n"
+        f"🪙 USDT: <b>{stats.get('usdt_amount_today', 0):.2f}</b>\n"
+        f"👤 Платящих пользователей: <b>{stats.get('paying_users_today', 0)}</b>\n"
+        f"📈 ARPU (₽, Stars): <b>{stats.get('arpu_rub_today', 0):.2f}</b>\n"
+        f"📊 ARPPU (₽, Stars): <b>{stats.get('arppu_rub_today', 0):.2f}</b>\n\n"
         "<b>— Расходы за сегодня —</b>\n"
         f"📈 Входные токены: <b>{stats['prompt_tokens_today']:,}</b>\n"
         f"📉 Выходные токены: <b>{stats['completion_tokens_today']:,}</b>\n"
-        f"💰 Примерная стоимость: <b>${stats['cost_today']:.4f}</b>"
+        f"💰 Примерная стоимость: <b>${stats['cost_today']:.4f}</b>\n"
+        f"🧮 Стоимость / запрос: <b>${stats.get('cost_per_request_today', 0):.4f}</b>"
     )
 
 
@@ -335,6 +374,18 @@ def bonus_line_text(bonus: int) -> str:
 
 def extra_requests_line_text(extra_requests: int) -> str:
     return f"\n📦 Разовые запросы: <b>{extra_requests}</b> осталось."
+
+
+def invite_text(link: str, bonus: int) -> str:
+    return (
+        "Приглашай друзей и получай бонусы.\n"
+        f"Бонус за оплату другом: +{bonus} запросов.\n\n"
+        f"Твоя ссылка:\n{link}"
+    )
+
+
+def referral_bonus_text(bonus: int) -> str:
+    return f"🎉 Вам начислен бонус за приглашенного пользователя: +{bonus} запросов."
 
 
 def translate_placeholder_text() -> str:

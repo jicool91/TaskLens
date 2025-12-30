@@ -1,4 +1,5 @@
 import database
+import config
 
 
 class StatsService:
@@ -24,6 +25,15 @@ class StatsService:
             paid_requests_today = today_stats.get("paid_requests", 0)
             free_requests_today = today_stats.get("free_requests", 0)
 
+        revenue_today = database.get_revenue_today() or {}
+        stars_amount = float(revenue_today.get("XTR", 0) or 0)
+        usdt_amount = float(revenue_today.get("USDT", 0) or 0)
+        stars_rub = stars_amount * config.STAR_RUB_RATE
+        paying_users_today = database.get_paying_users_today()
+        arpu_rub = stars_rub / total_users if total_users else 0.0
+        arppu_rub = stars_rub / paying_users_today if paying_users_today else 0.0
+        cost_per_request = (cost_today / total_requests_today) if total_requests_today else 0.0
+
         return {
             "total_users": total_users,
             "active_today": active_today,
@@ -36,4 +46,11 @@ class StatsService:
             "total_requests_today": total_requests_today,
             "paid_requests_today": paid_requests_today,
             "free_requests_today": free_requests_today,
+            "stars_amount_today": stars_amount,
+            "usdt_amount_today": usdt_amount,
+            "stars_rub_today": stars_rub,
+            "paying_users_today": paying_users_today,
+            "arpu_rub_today": arpu_rub,
+            "arppu_rub_today": arppu_rub,
+            "cost_per_request_today": cost_per_request,
         }

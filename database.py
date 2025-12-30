@@ -89,6 +89,9 @@ def setup_database():
                         first_name TEXT,
                         status TEXT DEFAULT 'free',
                         plan_code TEXT DEFAULT 'standard',
+                        referred_by BIGINT,
+                        referral_bonus_granted BOOLEAN DEFAULT FALSE,
+                        referrals_count INTEGER DEFAULT 0,
                         daily_requests INTEGER DEFAULT 0,
                         last_request_date DATE,
                         daily_requests_private INTEGER DEFAULT 0,
@@ -105,6 +108,9 @@ def setup_database():
                 )
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS username_lower TEXT;")
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_code TEXT DEFAULT 'standard';")
+                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by BIGINT;")
+                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_bonus_granted BOOLEAN DEFAULT FALSE;")
+                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS referrals_count INTEGER DEFAULT 0;")
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_requests INTEGER DEFAULT 0;")
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_date DATE;")
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_requests_private INTEGER DEFAULT 0;")
@@ -199,6 +205,21 @@ def setup_database():
                 )
                 c.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS payment_events (
+                        id BIGSERIAL PRIMARY KEY,
+                        provider TEXT,
+                        amount DOUBLE PRECISION,
+                        currency TEXT,
+                        user_id BIGINT,
+                        chat_id BIGINT,
+                        target_type TEXT,
+                        plan_code TEXT,
+                        created_at TIMESTAMP DEFAULT NOW()
+                    );
+                    """
+                )
+                c.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS payment_statuses (
                         provider TEXT,
                         payment_id TEXT,
@@ -222,6 +243,9 @@ def setup_database():
                     first_name TEXT,
                     status TEXT DEFAULT 'free',
                     plan_code TEXT DEFAULT 'standard',
+                    referred_by INTEGER,
+                    referral_bonus_granted INTEGER DEFAULT 0,
+                    referrals_count INTEGER DEFAULT 0,
                     daily_requests INTEGER DEFAULT 0,
                     last_request_date TEXT,
                     daily_requests_private INTEGER DEFAULT 0,
@@ -242,6 +266,12 @@ def setup_database():
                 c.execute("ALTER TABLE users ADD COLUMN username_lower TEXT;")
             if "plan_code" not in columns:
                 c.execute("ALTER TABLE users ADD COLUMN plan_code TEXT DEFAULT 'standard';")
+            if "referred_by" not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN referred_by INTEGER;")
+            if "referral_bonus_granted" not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN referral_bonus_granted INTEGER DEFAULT 0;")
+            if "referrals_count" not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN referrals_count INTEGER DEFAULT 0;")
             if "bonus_requests" not in columns:
                 c.execute("ALTER TABLE users ADD COLUMN bonus_requests INTEGER DEFAULT 0;")
             if "bonus_date" not in columns:
@@ -349,6 +379,21 @@ def setup_database():
                     payment_id TEXT,
                     created_at TEXT DEFAULT (datetime('now', 'localtime')),
                     PRIMARY KEY (provider, payment_id)
+                );
+                """
+            )
+            c.execute(
+                """
+                CREATE TABLE IF NOT EXISTS payment_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider TEXT,
+                    amount REAL,
+                    currency TEXT,
+                    user_id INTEGER,
+                    chat_id INTEGER,
+                    target_type TEXT,
+                    plan_code TEXT,
+                    created_at TEXT DEFAULT (datetime('now', 'localtime'))
                 );
                 """
             )
@@ -1042,6 +1087,231 @@ def get_group_subscription(chat_id: int):
     except Exception as e:
         logging.error(f"Error fetching group subscription for chat {chat_id}: {e}")
         return None
+    finally:
+        close_connection(conn)
+
+
+def set_referrer(user_id: int, referrer_id: int):
+    if not user_id or not referrer_id or user_id == referrer_id:
+        return False
+    conn = create_connection()
+    if not conn:
+        return False
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    """
+                    UPDATE users
+                    SET referred_by = %s
+                    WHERE user_id = %s AND (referred_by IS NULL OR referred_by = 0)
+                    """,
+                    (referrer_id, user_id),
+                )
+                updated = c.rowcount > 0
+            conn.commit()
+            return updated
+        c = conn.cursor()
+        c.execute(
+            """
+            UPDATE users
+            SET referred_by = ?
+            WHERE user_id = ? AND (referred_by IS NULL OR referred_by = 0)
+            """,
+            (referrer_id, user_id),
+        )
+        conn.commit()
+        return c.rowcount > 0
+    except Exception as e:
+        logging.error(f"Error setting referrer for user {user_id}: {e}")
+        return False
+    finally:
+        close_connection(conn)
+
+
+def get_referrer_info(user_id: int):
+    conn = create_connection()
+    if not conn:
+        return None
+    try:
+        if USE_POSTGRES:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+                c.execute(
+                    "SELECT referred_by, referral_bonus_granted FROM users WHERE user_id = %s",
+                    (user_id,),
+                )
+                return c.fetchone()
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+        c.execute(
+            "SELECT referred_by, referral_bonus_granted FROM users WHERE user_id = ?",
+            (user_id,),
+        )
+        return _row_to_dict(c.fetchone())
+    except Exception as e:
+        logging.error(f"Error getting referrer info for user {user_id}: {e}")
+        return None
+    finally:
+        close_connection(conn)
+
+
+def mark_referral_bonus_granted(user_id: int):
+    conn = create_connection()
+    if not conn:
+        return
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    "UPDATE users SET referral_bonus_granted = TRUE WHERE user_id = %s",
+                    (user_id,),
+                )
+            conn.commit()
+        else:
+            c = conn.cursor()
+            c.execute(
+                "UPDATE users SET referral_bonus_granted = 1 WHERE user_id = ?",
+                (user_id,),
+            )
+            conn.commit()
+    except Exception as e:
+        logging.error(f"Error marking referral bonus granted for user {user_id}: {e}")
+    finally:
+        close_connection(conn)
+
+
+def increment_referrals_count(user_id: int):
+    conn = create_connection()
+    if not conn:
+        return
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    "UPDATE users SET referrals_count = referrals_count + 1 WHERE user_id = %s",
+                    (user_id,),
+                )
+            conn.commit()
+        else:
+            c = conn.cursor()
+            c.execute(
+                "UPDATE users SET referrals_count = referrals_count + 1 WHERE user_id = ?",
+                (user_id,),
+            )
+            conn.commit()
+    except Exception as e:
+        logging.error(f"Error incrementing referrals count for user {user_id}: {e}")
+    finally:
+        close_connection(conn)
+
+
+def record_payment_event(
+    provider: str,
+    amount: float,
+    currency: str,
+    user_id: int | None = None,
+    chat_id: int | None = None,
+    target_type: str | None = None,
+    plan_code: str | None = None,
+):
+    conn = create_connection()
+    if not conn:
+        return
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    """
+                    INSERT INTO payment_events (provider, amount, currency, user_id, chat_id, target_type, plan_code)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (provider, amount, currency, user_id, chat_id, target_type, plan_code),
+                )
+            conn.commit()
+        else:
+            c = conn.cursor()
+            c.execute(
+                """
+                INSERT INTO payment_events (provider, amount, currency, user_id, chat_id, target_type, plan_code)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (provider, amount, currency, user_id, chat_id, target_type, plan_code),
+            )
+            conn.commit()
+    except Exception as e:
+        logging.error(f"Error recording payment event: {e}")
+    finally:
+        close_connection(conn)
+
+
+def get_revenue_today():
+    conn = create_connection()
+    if not conn:
+        return {}
+    try:
+        today = datetime.now().date()
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    """
+                    SELECT currency, COALESCE(SUM(amount), 0)
+                    FROM payment_events
+                    WHERE DATE(created_at) = %s
+                    GROUP BY currency
+                    """,
+                    (today,),
+                )
+                return {row[0]: float(row[1] or 0) for row in c.fetchall()}
+        c = conn.cursor()
+        c.execute(
+            """
+            SELECT currency, COALESCE(SUM(amount), 0)
+            FROM payment_events
+            WHERE DATE(created_at) = ?
+            GROUP BY currency
+            """,
+            (today.isoformat(),),
+        )
+        return {row[0]: float(row[1] or 0) for row in c.fetchall()}
+    except Exception as e:
+        logging.error(f"Error getting revenue today: {e}")
+        return {}
+    finally:
+        close_connection(conn)
+
+
+def get_paying_users_today() -> int:
+    conn = create_connection()
+    if not conn:
+        return 0
+    try:
+        today = datetime.now().date()
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    """
+                    SELECT COUNT(DISTINCT user_id)
+                    FROM payment_events
+                    WHERE DATE(created_at) = %s AND user_id IS NOT NULL
+                    """,
+                    (today,),
+                )
+                row = c.fetchone()
+                return int(row[0] or 0) if row else 0
+        c = conn.cursor()
+        c.execute(
+            """
+            SELECT COUNT(DISTINCT user_id)
+            FROM payment_events
+            WHERE DATE(created_at) = ? AND user_id IS NOT NULL
+            """,
+            (today.isoformat(),),
+        )
+        row = c.fetchone()
+        return int(row[0] or 0) if row else 0
+    except Exception as e:
+        logging.error(f"Error getting paying users today: {e}")
+        return 0
     finally:
         close_connection(conn)
 
