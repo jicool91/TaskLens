@@ -27,9 +27,9 @@ def build_summary_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="🕕 6 часов", callback_data="summary_6h")],
         [InlineKeyboardButton(text="📌 Количество сообщений", callback_data="summary_label_msgs")],
         [
-            InlineKeyboardButton(text="📌 Последние 50", callback_data="summary_last_50"),
-            InlineKeyboardButton(text="📌 Последние 100", callback_data="summary_last_100"),
-            InlineKeyboardButton(text="📌 Последние 150", callback_data="summary_last_150"),
+            InlineKeyboardButton(text="50", callback_data="summary_last_50"),
+            InlineKeyboardButton(text="100", callback_data="summary_last_100"),
+            InlineKeyboardButton(text="150", callback_data="summary_last_150"),
         ],
         [InlineKeyboardButton(text=btn_delete_text(), callback_data="delete_message")],
     ]
