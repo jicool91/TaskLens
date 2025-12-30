@@ -150,6 +150,7 @@ async def set_user_menus(bot: Bot):
     group_chat_commands = [
         BotCommand(command="ask", description="❓ Задать вопрос AI (в группе)"),
         BotCommand(command="translate", description="🇬🇧 Перевести на английский"),
+        BotCommand(command="summary", description="🧾 Саммари обсуждения"),
         BotCommand(command="subscribe", description="💎 Тарифы и оплата"),
     ]
     try:

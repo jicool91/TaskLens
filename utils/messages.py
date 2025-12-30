@@ -398,3 +398,19 @@ def reply_placeholder_text() -> str:
 
 def group_ask_placeholder_text() -> str:
     return "⏳ Собираю контекст и генерирую ответ..."
+
+
+def summary_placeholder_text() -> str:
+    return "⏳ Готовлю саммари..."
+
+
+def summary_no_new_messages_text() -> str:
+    return "Похоже, после вашего последнего сообщения новых сообщений нет."
+
+
+def summary_fallback_recent_text(limit: int) -> str:
+    return f"Не нашел ваше предыдущее сообщение в истории бота. Суммирую последние {limit} сообщений."
+
+
+def summary_insufficient_data_text() -> str:
+    return "Недостаточно сообщений для осмысленного саммари."

@@ -63,3 +63,35 @@ def build_group_prompt(context_messages: list[dict], fallback_text: str, max_cha
         "Не раскрывай персональные данные и не добавляй лишних деталей. "
         "Используй HTML-теги для форматирования: <b> для жирного, <i> для курсива, <code> для кода."
     )
+
+
+def build_group_summary_prompt(context_messages: list[dict], max_chars: int = 2200, per_message_limit: int = 260) -> str:
+    if not context_messages:
+        return (
+            "Сделай краткое саммари обсуждения в групповом чате. "
+            "Если данных недостаточно — так и скажи."
+        )
+
+    lines = []
+    used = 0
+    for msg in context_messages:
+        user_display_name = _normalize_user_label(msg)
+        message_text = _escape_for_prompt(str(msg.get("message_text") or ""))
+        if per_message_limit and len(message_text) > per_message_limit:
+            message_text = _truncate(message_text, per_message_limit)
+        if not message_text:
+            continue
+        line = f"{user_display_name}: {message_text}"
+        if used + len(line) > max_chars:
+            break
+        lines.append(line)
+        used += len(line) + 1
+
+    formatted_context = _truncate("\n".join(lines), max_chars)
+    return (
+        "Сделай краткое саммари обсуждения в групповом чате по сообщениям ниже. "
+        "Требования: 3–7 пунктов, без выдуманных фактов. "
+        "Если есть решения или договоренности — выдели отдельным блоком. "
+        "Если данных мало — напиши, что данных недостаточно.\n\n"
+        f"--- Сообщения ---\n{formatted_context}\n--- Конец ---"
+    )

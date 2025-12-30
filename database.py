@@ -1620,3 +1620,118 @@ def get_message_by_id(chat_id: int, message_id: int):
         return None
     finally:
         close_connection(conn)
+
+
+def get_last_user_message_id(chat_id: int, user_id: int) -> int | None:
+    conn = create_connection()
+    if not conn:
+        return None
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    """
+                    SELECT message_id
+                    FROM group_messages
+                    WHERE chat_id = %s AND user_id = %s
+                    ORDER BY message_id DESC
+                    LIMIT 1
+                    """,
+                    (chat_id, user_id),
+                )
+                row = c.fetchone()
+                return row[0] if row else None
+        c = conn.cursor()
+        c.execute(
+            """
+            SELECT message_id
+            FROM group_messages
+            WHERE chat_id = ? AND user_id = ?
+            ORDER BY message_id DESC
+            LIMIT 1
+            """,
+            (chat_id, user_id),
+        )
+        row = c.fetchone()
+        return row[0] if row else None
+    except Exception as e:
+        logging.error(f"Error fetching last user message id: {e}")
+        return None
+    finally:
+        close_connection(conn)
+
+
+def get_group_messages_after(chat_id: int, message_id: int, limit: int = 100):
+    conn = create_connection()
+    if not conn:
+        return []
+    try:
+        if USE_POSTGRES:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+                c.execute(
+                    """
+                    SELECT * FROM group_messages
+                    WHERE chat_id = %s AND message_id > %s
+                    ORDER BY message_id ASC
+                    LIMIT %s
+                    """,
+                    (chat_id, message_id, limit),
+                )
+                return c.fetchall()
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+        c.execute(
+            """
+            SELECT * FROM group_messages
+            WHERE chat_id = ? AND message_id > ?
+            ORDER BY message_id ASC
+            LIMIT ?
+            """,
+            (chat_id, message_id, limit),
+        )
+        return [_row_to_dict(row) for row in c.fetchall()]
+    except Exception as e:
+        logging.error(f"Error fetching group messages after {message_id}: {e}")
+        return []
+    finally:
+        close_connection(conn)
+
+
+def get_recent_group_messages(chat_id: int, limit: int = 50):
+    conn = create_connection()
+    if not conn:
+        return []
+    try:
+        if USE_POSTGRES:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+                c.execute(
+                    """
+                    SELECT * FROM group_messages
+                    WHERE chat_id = %s
+                    ORDER BY message_id DESC
+                    LIMIT %s
+                    """,
+                    (chat_id, limit),
+                )
+                messages = c.fetchall()
+                messages.reverse()
+                return messages
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+        c.execute(
+            """
+            SELECT * FROM group_messages
+            WHERE chat_id = ?
+            ORDER BY message_id DESC
+            LIMIT ?
+            """,
+            (chat_id, limit),
+        )
+        messages = c.fetchall()
+        messages.reverse()
+        return [_row_to_dict(row) for row in messages]
+    except Exception as e:
+        logging.error(f"Error fetching recent group messages: {e}")
+        return []
+    finally:
+        close_connection(conn)

@@ -26,6 +26,15 @@ class Repository:
     def get_contextual_messages(self, chat_id: int, message_id: int, limit: int = 5):
         return database.get_contextual_messages(chat_id, message_id, limit)
 
+    def get_last_user_message_id(self, chat_id: int, user_id: int):
+        return database.get_last_user_message_id(chat_id, user_id)
+
+    def get_group_messages_after(self, chat_id: int, message_id: int, limit: int = 100):
+        return database.get_group_messages_after(chat_id, message_id, limit)
+
+    def get_recent_group_messages(self, chat_id: int, limit: int = 50):
+        return database.get_recent_group_messages(chat_id, limit)
+
     def update_token_usage(self, prompt_tokens: int, completion_tokens: int, cost: float, is_free: bool = False):
         return database.update_token_usage(prompt_tokens, completion_tokens, cost, is_free)
 
