@@ -53,6 +53,9 @@ class Repository:
     def get_group_requests_today(self, chat_id: int) -> int:
         return database.get_group_requests_today(chat_id)
 
+    def prune_group_messages(self, retention_days: int) -> int:
+        return database.prune_group_messages(retention_days)
+
     def set_referrer(self, user_id: int, referrer_id: int):
         return database.set_referrer(user_id, referrer_id)
 

@@ -9,9 +9,10 @@ except Exception:  # pragma: no cover - optional dependency at runtime
 
 
 class ContextStore:
-    def __init__(self, max_length: int, ttl_seconds: int, redis_url: str | None):
+    def __init__(self, max_length: int, ttl_seconds: int, redis_url: str | None, summary_max_chars: int = 2000):
         self._max_length = max_length
         self._ttl_seconds = ttl_seconds
+        self._summary_max_chars = max(200, int(summary_max_chars))
         self._redis_url = redis_url
         self._redis = None
         self._memory: Dict[int, List[dict]] = {}
@@ -87,6 +88,14 @@ class ContextStore:
             return summary[:max_chars].rstrip() + "…"
         return summary
 
+    def _merge_summary(self, existing: str, addition: str) -> str:
+        if not addition:
+            return existing
+        combined = (existing + "\n" + addition).strip() if existing else addition
+        if len(combined) > self._summary_max_chars:
+            return combined[-self._summary_max_chars:].lstrip()
+        return combined
+
     async def _store_summary(self, chat_id: int, summary: str) -> None:
         client = await self._get_redis()
         if client is None:
@@ -111,8 +120,7 @@ class ContextStore:
                 summary = self._summarize_messages(removed)
                 if summary:
                     existing = self._summary.get(chat_id) or ""
-                    combined = (existing + "\n" + summary).strip() if existing else summary
-                    self._summary[chat_id] = combined
+                    self._summary[chat_id] = self._merge_summary(existing, summary)
             self._memory[chat_id] = history
             return
 
@@ -125,8 +133,7 @@ class ContextStore:
                 summary = self._summarize_messages(removed)
                 if summary:
                     existing = await self._get_summary(chat_id) or ""
-                    combined = (existing + "\n" + summary).strip() if existing else summary
-                    await self._store_summary(chat_id, combined)
+                    await self._store_summary(chat_id, self._merge_summary(existing, summary))
             await client.setex(self._key(chat_id), self._ttl_seconds, json.dumps(history))
         except Exception as e:
             logging.warning(f"Redis append failed; falling back to memory. Error: {e}")
@@ -138,8 +145,7 @@ class ContextStore:
                 summary = self._summarize_messages(removed)
                 if summary:
                     existing = self._summary.get(chat_id) or ""
-                    combined = (existing + "\n" + summary).strip() if existing else summary
-                    self._summary[chat_id] = combined
+                    self._summary[chat_id] = self._merge_summary(existing, summary)
             self._memory[chat_id] = history
 
     async def clear(self, chat_id: int) -> None:

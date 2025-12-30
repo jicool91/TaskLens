@@ -118,7 +118,8 @@ elif config.LLM_PROVIDER == "hybrid":
 context_store = ContextStore(
     max_length=config.MAX_HISTORY_LENGTH,
     ttl_seconds=config.CONTEXT_TTL_SECONDS,
-    redis_url=config.REDIS_URL
+    redis_url=config.REDIS_URL,
+    summary_max_chars=getattr(config, "CONTEXT_SUMMARY_MAX_CHARS", 2000),
 )
 context_service = ContextService(context_store)
 limits_service = LimitsService(
@@ -231,6 +232,13 @@ async def main():
     logging.info("Boot marker: main() starting (v2)")
     BOT_ID = (await bot.get_me()).id
     logging.info(f"Bot ID set to: {BOT_ID}")
+
+    try:
+        removed = repo.prune_group_messages(config.GROUP_MESSAGES_RETENTION_DAYS)
+        if removed:
+            logging.info("Pruned group messages: removed=%s retention_days=%s", removed, config.GROUP_MESSAGES_RETENTION_DAYS)
+    except Exception as e:
+        logging.warning("Failed to prune group messages on startup: %s", e)
 
     register_handlers()
     if config.LLM_PROVIDER == "hybrid" and config.OPENROUTER_AUTO_UPDATE_FREE_MODELS and ai_service_free:

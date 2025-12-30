@@ -1575,6 +1575,32 @@ def get_contextual_messages(chat_id: int, message_id: int, limit: int = 5):
         close_connection(conn)
 
 
+def prune_group_messages(retention_days: int) -> int:
+    if retention_days <= 0:
+        return 0
+    conn = create_connection()
+    if not conn:
+        return 0
+    removed = 0
+    try:
+        cutoff = datetime.now() - timedelta(days=retention_days)
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute("DELETE FROM group_messages WHERE timestamp < %s", (cutoff.isoformat(),))
+                removed = c.rowcount or 0
+            conn.commit()
+        else:
+            c = conn.cursor()
+            c.execute("DELETE FROM group_messages WHERE timestamp < ?", (cutoff.isoformat(),))
+            removed = c.rowcount or 0
+            conn.commit()
+    except Exception as e:
+        logging.error(f"Error pruning group messages: {e}")
+    finally:
+        close_connection(conn)
+    return removed
+
+
 def get_message_by_id(chat_id: int, message_id: int):
     conn = create_connection()
     if not conn:
