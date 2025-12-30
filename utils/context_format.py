@@ -12,21 +12,38 @@ def _escape_for_prompt(text: str) -> str:
     return text
 
 
+def _normalize_user_label(message: dict) -> str:
+    raw = message.get("username") or message.get("first_name") or ""
+    raw = str(raw).strip()
+    if raw.startswith("@"):
+        raw = raw[1:]
+    raw = re.sub(r"\s+", " ", raw)
+    if not raw:
+        user_id = message.get("user_id")
+        suffix = str(user_id)[-4:] if user_id else "????"
+        raw = f"User#{suffix}"
+    if len(raw) > 24:
+        raw = raw[:23] + "…"
+    return raw
+
+
 def _truncate(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[: limit - 1].rstrip() + "…"
 
 
-def build_group_prompt(context_messages: list[dict], fallback_text: str, max_chars: int = 2000) -> str:
+def build_group_prompt(context_messages: list[dict], fallback_text: str, max_chars: int = 2000, per_message_limit: int = 300) -> str:
     if not context_messages:
         return (fallback_text or "").strip()
 
     lines = []
     used = 0
     for msg in context_messages:
-        user_display_name = msg.get("username") or msg.get("first_name") or "Unknown User"
+        user_display_name = _normalize_user_label(msg)
         message_text = _escape_for_prompt(str(msg.get("message_text") or ""))
+        if per_message_limit and len(message_text) > per_message_limit:
+            message_text = _truncate(message_text, per_message_limit)
         if not message_text:
             continue
         line = f"{user_display_name}: {message_text}"

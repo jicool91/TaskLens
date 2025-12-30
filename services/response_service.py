@@ -7,7 +7,7 @@ import google.generativeai as genai
 
 import config
 from services.metrics import MetricsService
-from services.openrouter import OpenRouterError
+from services.openrouter import OpenRouterError, classify_openrouter_error
 from utils.keyboards import build_subscribe_keyboard
 from utils.messages import (
     ai_blocked_text,
@@ -16,6 +16,7 @@ from utils.messages import (
     ai_unavailable_text,
     free_models_exhausted_text,
 )
+from utils.logging_utils import log_ai_error
 from utils.text import sanitize_html
 
 
@@ -73,6 +74,32 @@ class AIResponseService:
             )
         else:
             await reply_message.reply(text)
+
+    def _log_error_event(
+        self,
+        *,
+        reason: str,
+        ai_service,
+        reply_message,
+        context_label: str,
+        command_label: str,
+        status: int | None = None,
+    ) -> None:
+        provider = getattr(ai_service, "provider_name", None)
+        if provider == "router" and hasattr(ai_service, "get_last_provider"):
+            provider = ai_service.get_last_provider() or provider
+        log_ai_error({
+            "event": "ai_response_error",
+            "reason": reason,
+            "provider": provider or "unknown",
+            "model": getattr(ai_service, "model_name", None),
+            "status": status or 0,
+            "context": context_label,
+            "command": command_label,
+            "chat_id": reply_message.chat.id,
+            "user_id": getattr(reply_message.from_user, "id", None),
+            "message_id": reply_message.message_id,
+        })
 
     def _record_metrics(
         self,
@@ -201,9 +228,24 @@ class AIResponseService:
 
         except genai.types.StopCandidateException as e:
             logging.warning(f"Response for chat_id {reply_message.chat.id} was blocked: {e}")
+            self._log_error_event(
+                reason="safety_block",
+                ai_service=ai_service,
+                reply_message=reply_message,
+                context_label=context_label,
+                command_label=command_label,
+            )
             await self._reply_error(bot, reply_message, placeholder_message, ai_blocked_text())
         except OpenRouterError as e:
             if "FREE_MODELS_EXHAUSTED" in (e.body or ""):
+                self._log_error_event(
+                    reason="free_models_exhausted",
+                    ai_service=ai_service,
+                    reply_message=reply_message,
+                    context_label=context_label,
+                    command_label=command_label,
+                    status=e.status,
+                )
                 if placeholder_message:
                     await bot.edit_message_text(
                         chat_id=reply_message.chat.id,
@@ -218,9 +260,24 @@ class AIResponseService:
                     )
             else:
                 logging.error(f"OpenRouter error for chat_id {reply_message.chat.id}: {e.status} {e.body}")
+                self._log_error_event(
+                    reason=classify_openrouter_error(e.status, e.body),
+                    ai_service=ai_service,
+                    reply_message=reply_message,
+                    context_label=context_label,
+                    command_label=command_label,
+                    status=e.status,
+                )
                 await self._reply_error(bot, reply_message, placeholder_message, ai_error_text())
         except Exception as e:
             logging.error(f"Error processing Gemini request for chat_id {reply_message.chat.id}: {e}")
+            self._log_error_event(
+                reason="unknown",
+                ai_service=ai_service,
+                reply_message=reply_message,
+                context_label=context_label,
+                command_label=command_label,
+            )
             await self._reply_error(bot, reply_message, placeholder_message, ai_error_text())
 
         return False

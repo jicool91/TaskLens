@@ -1,5 +1,4 @@
 import logging
-import random
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Tuple
@@ -45,6 +44,10 @@ def _classify_openrouter_error(status: int, body: str) -> str:
     if status == 401 or "unauthorized" in text or "invalid api key" in text:
         return "auth"
     return "unknown"
+
+
+def classify_openrouter_error(status: int, body: str) -> str:
+    return _classify_openrouter_error(status, body)
 
 
 class FreeModelsExhausted(OpenRouterError):
@@ -250,10 +253,11 @@ class OpenRouterRouterService(OpenRouterService):
             if self._last_success_model in models:
                 ordered.append(self._last_success_model)
             rest = [m for m in models if m != self._last_success_model]
-            random.shuffle(rest)
             ordered.extend(rest)
 
-        return ordered[: self._max_tries]
+        selected = ordered[: self._max_tries]
+        logging.debug("OpenRouter model order: %s", selected)
+        return selected
 
     async def _request_with_fallback(self, prompt: str, history: list) -> tuple[str, dict]:
         last_error = None

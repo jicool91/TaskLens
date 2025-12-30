@@ -4,14 +4,22 @@ from services.openrouter import OpenRouterError, FreeModelsExhausted
 
 
 class RouterResponseStream:
-    def __init__(self, stream, provider: str):
+    def __init__(self, stream, provider: str, model_name: str | None = None, billing: str | None = None):
         self._stream = stream
         self.usage_metadata = stream.usage_metadata
         # mark provider for compute_usage routing
         if isinstance(self.usage_metadata, dict):
             self.usage_metadata["_provider"] = provider
+            if model_name and "_model" not in self.usage_metadata:
+                self.usage_metadata["_model"] = model_name
+            if billing and "_billing" not in self.usage_metadata:
+                self.usage_metadata["_billing"] = billing
         else:
             setattr(self.usage_metadata, "_provider", provider)
+            if model_name and not hasattr(self.usage_metadata, "_model"):
+                setattr(self.usage_metadata, "_model", model_name)
+            if billing and not hasattr(self.usage_metadata, "_billing"):
+                setattr(self.usage_metadata, "_billing", billing)
 
     def __aiter__(self):
         return self._stream.__aiter__()
@@ -66,11 +74,11 @@ class FreeThenPaidChatSession:
         try:
             stream = await free_session.send_message_async(prompt, stream=True)
             self._router._last_provider = "free"
-            return RouterResponseStream(stream, provider="free")
+            return RouterResponseStream(stream, provider="free", model_name=self._router._free.model_name, billing="free")
         except (FreeModelsExhausted, OpenRouterError) as e:
             logging.warning("Free OpenRouter exhausted or failed, falling back to paid: %s", e)
 
         paid_session = self._router._paid.start_chat(self._history)
         stream = await paid_session.send_message_async(prompt, stream=True)
         self._router._last_provider = "paid"
-        return RouterResponseStream(stream, provider="paid")
+        return RouterResponseStream(stream, provider="paid", model_name=self._router._paid.model_name, billing="paid")
