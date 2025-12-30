@@ -39,6 +39,7 @@ def build_group_prompt(context_messages: list[dict], fallback_text: str, max_cha
 
     lines = []
     used = 0
+    normalized_texts = []
     for msg in context_messages:
         user_display_name = _normalize_user_label(msg)
         message_text = _escape_for_prompt(str(msg.get("message_text") or ""))
@@ -51,6 +52,16 @@ def build_group_prompt(context_messages: list[dict], fallback_text: str, max_cha
             break
         lines.append(line)
         used += len(line) + 1
+        normalized_texts.append(message_text)
+
+    if fallback_text:
+        fallback_clean = _escape_for_prompt(str(fallback_text))
+        if fallback_clean and all(fallback_clean not in text for text in normalized_texts):
+            fallback_line = f"Вопрос: {fallback_clean}"
+            if used + len(fallback_line) <= max_chars:
+                lines.append(fallback_line)
+            elif lines:
+                lines[-1] = _truncate(fallback_line, per_message_limit)
 
     if not lines:
         return (fallback_text or "").strip()

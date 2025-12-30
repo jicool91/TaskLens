@@ -17,6 +17,17 @@ from utils.messages import (
 
 
 def register_group_handlers(dp, bot, ai_service, context_service, limits_service, ask_command_question: str, get_ai_service, repo):
+    def _extract_message_text(message) -> str | None:
+        if not message:
+            return None
+        text = message.text if hasattr(message, "text") else None
+        if text:
+            return text
+        caption = getattr(message, "caption", None)
+        if caption:
+            return caption
+        return None
+
     def _parse_summary_args(text: str):
         if not text:
             return None
@@ -127,8 +138,12 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
         )
     @dp.message(Command("ask"))
     async def ask_in_group(message):
-        if message.chat.type in ["group", "supergroup"] and message.reply_to_message and message.reply_to_message.text:
+        if message.chat.type in ["group", "supergroup"] and message.reply_to_message:
             original_message = message.reply_to_message
+            original_text = _extract_message_text(original_message)
+            if not original_text:
+                await message.reply(group_only_command_text())
+                return
             user = message.from_user
             allowance = limits_service.check_allowance(user.id, message.chat.type, chat_id=original_message.chat.id)
             group_plan_active = allowance.group_plan_active
@@ -145,7 +160,18 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
                 limit=5,
             )
 
-            question_text = build_group_prompt(context_messages, original_message.text)
+            # Make sure the replied message is present in stored context.
+            if original_text:
+                repo.log_group_message(
+                    message_id=original_message.message_id,
+                    chat_id=original_message.chat.id,
+                    user_id=original_message.from_user.id if original_message.from_user else 0,
+                    username=original_message.from_user.username if original_message.from_user else None,
+                    message_text=original_text,
+                    timestamp=original_message.date.isoformat() if original_message.date else message.date.isoformat(),
+                )
+
+            question_text = build_group_prompt(context_messages, original_text)
 
             repo.add_or_update_user(user.id, user.username, user.first_name)
 
