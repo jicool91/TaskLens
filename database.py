@@ -90,6 +90,7 @@ USERS_TABLE = TableDef(
         ColumnDef("first_name", "TEXT", "TEXT"),
         ColumnDef("status", "TEXT", "TEXT", pg_default="'free'", sqlite_default="'free'"),
         ColumnDef("plan_code", "TEXT", "TEXT", pg_default="'standard'", sqlite_default="'standard'"),
+        ColumnDef("goal_mode", "TEXT", "TEXT", pg_default="'general'", sqlite_default="'general'"),
         ColumnDef("referred_by", "BIGINT", "INTEGER"),
         ColumnDef("referral_bonus_granted", "BOOLEAN", "INTEGER", pg_default="FALSE", sqlite_default="0"),
         ColumnDef("referrals_count", "INTEGER", "INTEGER", pg_default="0", sqlite_default="0"),
@@ -752,6 +753,33 @@ def add_or_update_user(user_id: int, username: str, first_name: str):
             conn.commit()
     except Exception as e:
         logging.error(f"Error adding/updating user {user_id}: {e}")
+    finally:
+        close_connection(conn)
+
+
+def set_user_goal_mode(user_id: int, goal_mode: str):
+    if not user_id or not goal_mode:
+        return
+    conn = create_connection()
+    if not conn:
+        return
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    "UPDATE users SET goal_mode = %s WHERE user_id = %s",
+                    (goal_mode, user_id),
+                )
+            conn.commit()
+        else:
+            c = conn.cursor()
+            c.execute(
+                "UPDATE users SET goal_mode = ? WHERE user_id = ?",
+                (goal_mode, user_id),
+            )
+            conn.commit()
+    except Exception as e:
+        logging.error(f"Error setting goal mode for user {user_id}: {e}")
     finally:
         close_connection(conn)
 

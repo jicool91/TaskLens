@@ -17,6 +17,9 @@ class Repository:
     def update_user_subscription(self, user_id: int, status: str, duration_days: int | None = None, plan_code: str | None = None):
         return database.update_user_subscription(user_id, status, duration_days, plan_code)
 
+    def set_user_goal_mode(self, user_id: int, goal_mode: str):
+        return database.set_user_goal_mode(user_id, goal_mode)
+
     def apply_daily_bonus(self, user_id: int, bonus_requests: int) -> bool:
         return database.apply_daily_bonus(user_id, bonus_requests)
 

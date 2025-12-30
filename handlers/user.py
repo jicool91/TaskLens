@@ -7,6 +7,7 @@ from aiogram.filters import Command, CommandStart
 import database
 import config
 from handlers.response import generate_and_send_reply
+from utils.goal_modes import get_goal_prompt, get_goal_title
 from utils.messages import (
     limit_reached_text,
     state_active_text,
@@ -28,6 +29,8 @@ from utils.messages import (
     translate_placeholder_text,
     reply_placeholder_text,
     invite_text,
+    goal_menu_text,
+    goal_set_text,
 )
 
 
@@ -43,6 +46,9 @@ def register_user_handlers(
     state_service,
     repo,
 ):
+    def _goal_prompt_for_user(user_data) -> str:
+        return get_goal_prompt(user_data.get("goal_mode") if user_data else None)
+
     def _resolve_ai_service(user):
         repo.add_or_update_user(user.id, user.username, user.first_name)
         user_data = repo.get_user(user.id)
@@ -113,7 +119,23 @@ def register_user_handlers(
             extra_requests = int(user_data.get("extra_requests") or 0)
             if extra_requests > 0:
                 status_message += extra_requests_line_text(extra_requests)
+            goal_title = get_goal_title(user_data.get("goal_mode"))
+            status_message += f"\n🎯 Цель помощника: <b>{goal_title}</b>"
             await message.answer(status_message)
+
+    @dp.message(Command("goal"))
+    async def show_goal_menu(message):
+        if message.chat.type != "private":
+            return
+        from utils.keyboards import build_goal_keyboard
+        await message.reply(goal_menu_text(), reply_markup=build_goal_keyboard())
+
+    @dp.callback_query(lambda c: c.data.startswith("goal_set_"))
+    async def set_goal_mode(callback_query):
+        mode = callback_query.data.replace("goal_set_", "", 1)
+        repo.set_user_goal_mode(callback_query.from_user.id, mode)
+        await callback_query.message.edit_text(goal_set_text(get_goal_title(mode)))
+        await callback_query.answer()
 
     @dp.message(Command("translate"))
     async def translate_command_handler(message):
@@ -243,6 +265,10 @@ def register_user_handlers(
             return
 
         history = await context_service.get_history(message.chat.id)
+        if message.chat.type == "private":
+            user_data = repo.get_user(user.id) or {}
+            goal_prompt = _goal_prompt_for_user(user_data)
+            history = [{"role": "user", "parts": [goal_prompt]}] + history
         await generate_and_send_reply(
             bot=bot,
             ai_service=selected_ai_service,

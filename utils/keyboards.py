@@ -1,6 +1,7 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from utils.messages import btn_delete_text, btn_bonus_text, btn_topup_text
+from utils.goal_modes import list_goal_modes
 
 
 def build_subscribe_keyboard(bonus_requests: int | None = None, include_topup: bool = False) -> InlineKeyboardMarkup:
@@ -33,4 +34,12 @@ def build_summary_keyboard() -> InlineKeyboardMarkup:
         ],
         [InlineKeyboardButton(text=btn_delete_text(), callback_data="delete_message")],
     ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def build_goal_keyboard() -> InlineKeyboardMarkup:
+    rows = []
+    for key, title in list_goal_modes():
+        rows.append([InlineKeyboardButton(text=title, callback_data=f"goal_set_{key}")])
+    rows.append([InlineKeyboardButton(text=btn_delete_text(), callback_data="delete_message")])
     return InlineKeyboardMarkup(inline_keyboard=rows)

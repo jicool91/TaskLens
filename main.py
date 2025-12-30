@@ -136,6 +136,7 @@ async def set_user_menus(bot: Bot):
         BotCommand(command="subscribe", description="💎 Оформить подписку"),
         BotCommand(command="status", description="👤 Посмотреть статус"),
         BotCommand(command="reset", description="🔄 Начать новый диалог"),
+        BotCommand(command="goal", description="🎯 Цель помощника"),
         BotCommand(command="invite", description="🎁 Пригласить друга"),
     ]
     try:

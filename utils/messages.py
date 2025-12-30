@@ -404,6 +404,14 @@ def group_ask_placeholder_text() -> str:
     return "⏳ Собираю контекст и генерирую ответ..."
 
 
+def goal_menu_text() -> str:
+    return "Выберите цель помощника. Она влияет на стиль и формат ответов."
+
+
+def goal_set_text(title: str) -> str:
+    return f"Готово! Текущая цель: {title}"
+
+
 def summary_placeholder_text() -> str:
     return "⏳ Готовлю саммари..."
 
