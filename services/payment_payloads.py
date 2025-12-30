@@ -40,6 +40,12 @@ def build_pay_stars_topup_callback(extra_requests: int, amount: int) -> str:
     return f"pay_stars_topup_{extra_requests}_{amount}"
 
 
+def build_pay_yookassa_callback(category: str, plan_code: str | None, duration_days: int | None, amount: int) -> str:
+    if category == "topup":
+        raise ValueError("YooKassa topup is not supported")
+    return f"pay_yk_{category}_{plan_code}_{duration_days}_{amount}"
+
+
 def parse_pay_stars_callback(data: str) -> dict:
     parts = data.split("_")
     if len(parts) < 4 or parts[0] != "pay" or parts[1] != "stars":
@@ -57,6 +63,19 @@ def parse_pay_stars_callback(data: str) -> dict:
         "plan_code": parts[3],
         "duration_days": int(parts[4]),
         "amount": int(parts[5]),
+    }
+
+
+def parse_pay_yookassa_callback(data: str) -> dict:
+    parts = data.split("_")
+    if len(parts) != 6 or parts[0] != "pay" or parts[1] != "yk":
+        raise ValueError("Invalid YooKassa callback")
+    _, _, category, plan_code, duration_days_str, amount_str = parts
+    return {
+        "category": category,
+        "plan_code": plan_code,
+        "duration_days": int(duration_days_str),
+        "amount": int(amount_str),
     }
 
 
@@ -115,3 +134,20 @@ def parse_stars_payload(payload: str) -> dict:
         _, duration_days_str, user_id_str = payload.split("_")
         return {"type": "user", "target_id": int(user_id_str), "duration_days": int(duration_days_str), "plan_code": "standard"}
     raise ValueError("Invalid stars payload")
+
+
+def build_yookassa_payload(*, target_type: str, target_id: int, duration_days: int, plan_code: str) -> str:
+    return f"yookassa:{target_type}:{target_id}:{duration_days}:{plan_code}"
+
+
+def parse_yookassa_payload(payload: str) -> dict:
+    if payload.startswith("yookassa:"):
+        parts = payload.split(":")
+        if len(parts) >= 5:
+            return {
+                "type": parts[1],
+                "target_id": int(parts[2]),
+                "duration_days": int(parts[3]),
+                "plan_code": parts[4],
+            }
+    raise ValueError("Invalid yookassa payload")

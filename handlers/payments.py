@@ -6,10 +6,13 @@ from aiogram.filters import Command
 import config
 from services.payment_payloads import (
     parse_pay_stars_callback,
+    parse_pay_yookassa_callback,
     parse_crypto_callback,
     parse_crypto_invoice_payload,
     parse_plan_callback,
     parse_topup_callback,
+    build_yookassa_payload,
+    parse_yookassa_payload,
 )
 from services.payment_ui import (
     build_crypto_invoice_keyboard,
@@ -27,6 +30,7 @@ from utils.messages import (
     payment_choose_method_group_text,
     payment_delete_failed_text,
     payment_yookassa_stub_text,
+    payment_yookassa_unavailable_text,
     payment_group_choose_text,
     payment_topup_choose_text,
     payment_method_choose_text,
@@ -194,6 +198,51 @@ def register_payment_handlers(dp, bot, payment_service, repo):
             logging.error(f"Error creating stars invoice link: {e}")
             await callback_query.answer(payment_invoice_failed_text(), show_alert=True)
 
+    @dp.callback_query(lambda c: c.data.startswith("pay_yk_"))
+    async def create_yookassa_invoice(callback_query: types.CallbackQuery):
+        try:
+            payload = parse_pay_yookassa_callback(callback_query.data)
+            category = payload["category"]
+            plan_code = payload["plan_code"]
+            duration_days = payload["duration_days"]
+            amount = payload["amount"]
+            if category == "group" and callback_query.message.chat.type == "private":
+                await callback_query.answer("Групповой тариф можно оформить только в групповом чате.", show_alert=True)
+                return
+        except (ValueError, IndexError):
+            await callback_query.answer(payment_invalid_selection_text(), show_alert=True)
+            return
+
+        if not config.YOOKASSA_PROVIDER_TOKEN:
+            await callback_query.answer(payment_yookassa_unavailable_text(), show_alert=True)
+            return
+
+        target_type = "group" if category == "group" else "user"
+        target_id = callback_query.message.chat.id if target_type == "group" else callback_query.from_user.id
+        yk_payload = build_yookassa_payload(
+            target_type=target_type,
+            target_id=target_id,
+            duration_days=duration_days,
+            plan_code=plan_code,
+        )
+        amount_rub = int(round(amount * config.STAR_RUB_RATE))
+        amount_rub = max(1, amount_rub)
+        prices = [types.LabeledPrice(label=f"Подписка {duration_days} дней", amount=amount_rub * 100)]
+        try:
+            await bot.send_invoice(
+                chat_id=callback_query.from_user.id,
+                title="Премиум подписка",
+                description=f"Оплата подписки на {duration_days} дней.",
+                payload=yk_payload,
+                provider_token=config.YOOKASSA_PROVIDER_TOKEN,
+                currency="RUB",
+                prices=prices,
+            )
+            await callback_query.answer("Счет отправлен вам в личные сообщения.", show_alert=True)
+        except Exception as e:
+            logging.error(f"Error creating YooKassa invoice: {e}")
+            await callback_query.answer(payment_invoice_failed_text(), show_alert=True)
+
     @dp.callback_query(lambda c: c.data.startswith("pay_crypto_"))
     async def create_crypto_invoice_for_plan(callback_query: types.CallbackQuery):
         try:
@@ -322,6 +371,72 @@ def register_payment_handlers(dp, bot, payment_service, repo):
                     chat_id=message.chat.id,
                     text=payment_processing_error_text(),
                 )
+        elif currency == "RUB":
+            try:
+                provider_charge_id = payment_info.provider_payment_charge_id or payment_info.telegram_payment_charge_id
+                if not provider_charge_id:
+                    await bot.send_message(chat_id=message.chat.id, text=payment_processing_error_text())
+                    return
+                if payment_service.is_processed("yookassa", provider_charge_id):
+                    await bot.send_message(chat_id=message.chat.id, text=payment_already_processed_text())
+                    return
+
+                payload = parse_yookassa_payload(payment_info.invoice_payload)
+                if payload["type"] == "group":
+                    payment_service.apply_group_subscription(
+                        payload["target_id"],
+                        payload["duration_days"],
+                        payload["plan_code"],
+                    )
+                    repo.record_payment_event(
+                        provider="yookassa",
+                        amount=float(payment_info.total_amount) / 100,
+                        currency="RUB",
+                        user_id=None,
+                        chat_id=payload["target_id"],
+                        target_type="group",
+                        plan_code=payload["plan_code"],
+                    )
+                    await bot.send_message(
+                        chat_id=payload["target_id"],
+                        text=f"✅ Групповой тариф активирован на {payload['duration_days']} дней.",
+                    )
+                else:
+                    payment_service.apply_user_subscription(
+                        payload["target_id"],
+                        payload["duration_days"],
+                        payload["plan_code"],
+                    )
+                    repo.record_payment_event(
+                        provider="yookassa",
+                        amount=float(payment_info.total_amount) / 100,
+                        currency="RUB",
+                        user_id=payload["target_id"],
+                        chat_id=None,
+                        target_type="user",
+                        plan_code=payload["plan_code"],
+                    )
+                    user_data = repo.get_user(payload["target_id"])
+                    if user_data:
+                        await bot.send_message(
+                            payload["target_id"],
+                            payment_status_updated_text(user_data["subscribed_until"]),
+                        )
+                    ref_info = repo.get_referrer_info(payload["target_id"]) or {}
+                    referrer_id = ref_info.get("referred_by")
+                    bonus_granted = bool(ref_info.get("referral_bonus_granted"))
+                    if referrer_id and not bonus_granted:
+                        repo.add_extra_requests(referrer_id, config.REFERRAL_BONUS_REQUESTS)
+                        repo.increment_referrals_count(referrer_id)
+                        repo.mark_referral_bonus_granted(payload["target_id"])
+                        await bot.send_message(
+                            chat_id=referrer_id,
+                            text=f"🎉 Вам начислен бонус за приглашенного пользователя: +{config.REFERRAL_BONUS_REQUESTS} запросов.",
+                        )
+                payment_service.mark_processed("yookassa", provider_charge_id)
+            except Exception as e:
+                logging.error(f"Error processing YooKassa payment payload: {payment_info.invoice_payload} - {e}")
+                await bot.send_message(chat_id=message.chat.id, text=payment_processing_error_text())
 
     @dp.callback_query(lambda c: c.data.startswith("subscribe_"))
     async def process_subscription(callback_query: types.CallbackQuery):

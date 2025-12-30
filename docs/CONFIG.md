@@ -4,6 +4,7 @@
 - `TELEGRAM_BOT_TOKEN`
 - `GEMINI_API_KEY`
 - `CRYPTO_PAY_TOKEN`
+- `YOOKASSA_PROVIDER_TOKEN` (для оплат через Telegram/ЮKassa)
 
 ## Optional
 - `OPENROUTER_API_KEY`

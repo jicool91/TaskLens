@@ -1,6 +1,12 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from services.payment_payloads import build_pay_stars_callback, build_plan_callback, build_pay_stars_topup_callback, build_topup_callback
+from services.payment_payloads import (
+    build_pay_stars_callback,
+    build_plan_callback,
+    build_pay_stars_topup_callback,
+    build_topup_callback,
+    build_pay_yookassa_callback,
+)
 from utils.messages import (
     btn_back_text,
     btn_cancel_text,
@@ -75,10 +81,11 @@ def build_topup_menu() -> InlineKeyboardMarkup:
 
 def build_method_menu_for_plan(category: str, plan_code: str | None, duration_days: int | None, amount: int | None) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(text=btn_stars_method_text(), callback_data=build_pay_stars_callback(category, plan_code, duration_days, amount))]]
+    if category != "topup":
+        rows.append([InlineKeyboardButton(text=btn_yookassa_method_text(), callback_data=build_pay_yookassa_callback(category, plan_code, duration_days, amount))])
     if category == "personal" and amount is not None and duration_days is not None:
         crypto_amount = crypto_amount_from_stars(amount)
         rows.append([InlineKeyboardButton(text=btn_crypto_text(), callback_data=f"pay_crypto_user_{plan_code}_{duration_days}_{crypto_amount}_USDT")])
-    rows.append([InlineKeyboardButton(text=btn_yookassa_method_text(), callback_data="payment_yookassa")])
     back_target = "payment_pro" if category == "personal" and plan_code == "pro" else f"payment_{category if category != 'personal' else 'standard'}"
     rows.append([InlineKeyboardButton(text=btn_back_text(), callback_data=back_target)])
     rows.append([InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")])

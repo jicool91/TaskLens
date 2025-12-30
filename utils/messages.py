@@ -100,6 +100,10 @@ def payment_yookassa_stub_text() -> str:
     return "Эта функция скоро будет доступна!"
 
 
+def payment_yookassa_unavailable_text() -> str:
+    return "Оплата через ЮKassa временно недоступна. Попробуйте другой способ."
+
+
 def payment_crypto_choose_text() -> str:
     return "Выберите тарифный план (Crypto):"
 
