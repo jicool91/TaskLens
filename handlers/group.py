@@ -36,15 +36,11 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
         # allow plain number as last N
         if arg.isdigit():
             return ("last", int(arg))
-        # hours/days like 1h, 24h, 7d, 1ч, 7д
+        # hours like 1h, 3h, 6h, 1ч
         if arg.endswith(("h", "ч")):
             num = arg[:-1]
             if num.isdigit():
                 return ("hours", int(num))
-        if arg.endswith(("d", "д")):
-            num = arg[:-1]
-            if num.isdigit():
-                return ("days", int(num))
         return None
 
     def _coverage_line(messages: list[dict]) -> str | None:
@@ -96,12 +92,8 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
             limit = max(10, min(int(value or 50), 200))
             context_messages = repo.get_recent_group_messages(message.chat.id, limit=limit)
         elif mode == "hours":
-            hours = max(1, min(int(value or 1), 168))
+            hours = max(1, min(int(value or 1), 6))
             since = datetime.now(timezone.utc) - timedelta(hours=hours)
-            context_messages = repo.get_group_messages_since(message.chat.id, since.isoformat(), limit=200)
-        elif mode == "days":
-            days = max(1, min(int(value or 1), 30))
-            since = datetime.now(timezone.utc) - timedelta(days=days)
             context_messages = repo.get_group_messages_since(message.chat.id, since.isoformat(), limit=200)
 
         if not context_messages:
@@ -225,8 +217,8 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
             await _run_summary(callback_query.message, user, "last", value)
         elif data == "summary_1h":
             await _run_summary(callback_query.message, user, "hours", 1)
-        elif data == "summary_24h":
-            await _run_summary(callback_query.message, user, "hours", 24)
-        elif data == "summary_7d":
-            await _run_summary(callback_query.message, user, "days", 7)
+        elif data == "summary_3h":
+            await _run_summary(callback_query.message, user, "hours", 3)
+        elif data == "summary_6h":
+            await _run_summary(callback_query.message, user, "hours", 6)
         await callback_query.answer()
