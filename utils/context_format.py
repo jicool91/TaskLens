@@ -65,7 +65,15 @@ def build_group_prompt(context_messages: list[dict], fallback_text: str, max_cha
     )
 
 
-def build_group_summary_prompt(context_messages: list[dict], max_chars: int = 2200, per_message_limit: int = 260) -> str:
+def build_group_summary_prompt(
+    context_messages: list[dict],
+    *,
+    max_chars: int = 2200,
+    per_message_limit: int = 260,
+    output_char_limit: int = 900,
+    max_bullets: int = 7,
+    coverage_line: str | None = None,
+) -> str:
     if not context_messages:
         return (
             "Сделай краткое саммари обсуждения в групповом чате. "
@@ -88,10 +96,14 @@ def build_group_summary_prompt(context_messages: list[dict], max_chars: int = 22
         used += len(line) + 1
 
     formatted_context = _truncate("\n".join(lines), max_chars)
+    coverage_hint = ""
+    if coverage_line:
+        coverage_hint = f"В первой строке укажи: \"{coverage_line}\".\n"
     return (
         "Сделай краткое саммари обсуждения в групповом чате по сообщениям ниже. "
-        "Требования: 3–7 пунктов, без выдуманных фактов. "
+        f"Требования: {max(3, max_bullets - 2)}–{max_bullets} пунктов, компактно, без воды и выдуманных фактов. "
         "Если есть решения или договоренности — выдели отдельным блоком. "
-        "Если данных мало — напиши, что данных недостаточно.\n\n"
+        f"Максимум {output_char_limit} символов.\n"
+        f"{coverage_hint}\n"
         f"--- Сообщения ---\n{formatted_context}\n--- Конец ---"
     )

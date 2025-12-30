@@ -14,3 +14,20 @@ def build_subscribe_keyboard(bonus_requests: int | None = None, include_topup: b
     rows.append([InlineKeyboardButton(text="💎 Оформить подписку", callback_data="open_subscribe")])
     rows.append([InlineKeyboardButton(text=btn_delete_text(), callback_data="delete_message")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def build_summary_keyboard() -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text="🟢 С последнего моего сообщения", callback_data="summary_since_me")],
+        [
+            InlineKeyboardButton(text="⏱ 1 час", callback_data="summary_1h"),
+            InlineKeyboardButton(text="🕓 24 часа", callback_data="summary_24h"),
+        ],
+        [InlineKeyboardButton(text="📅 7 дней", callback_data="summary_7d")],
+        [
+            InlineKeyboardButton(text="📌 Последние 50", callback_data="summary_last_50"),
+            InlineKeyboardButton(text="📌 Последние 100", callback_data="summary_last_100"),
+        ],
+        [InlineKeyboardButton(text=btn_delete_text(), callback_data="delete_message")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)

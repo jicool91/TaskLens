@@ -1735,3 +1735,40 @@ def get_recent_group_messages(chat_id: int, limit: int = 50):
         return []
     finally:
         close_connection(conn)
+
+
+def get_group_messages_since(chat_id: int, since_iso: str, limit: int = 200):
+    conn = create_connection()
+    if not conn:
+        return []
+    try:
+        if USE_POSTGRES:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+                c.execute(
+                    """
+                    SELECT * FROM group_messages
+                    WHERE chat_id = %s
+                      AND timestamp::timestamptz >= %s::timestamptz
+                    ORDER BY message_id ASC
+                    LIMIT %s
+                    """,
+                    (chat_id, since_iso, limit),
+                )
+                return c.fetchall()
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+        c.execute(
+            """
+            SELECT * FROM group_messages
+            WHERE chat_id = ? AND timestamp >= ?
+            ORDER BY message_id ASC
+            LIMIT ?
+            """,
+            (chat_id, since_iso, limit),
+        )
+        return [_row_to_dict(row) for row in c.fetchall()]
+    except Exception as e:
+        logging.error(f"Error fetching group messages since {since_iso}: {e}")
+        return []
+    finally:
+        close_connection(conn)

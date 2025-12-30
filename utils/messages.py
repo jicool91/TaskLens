@@ -414,3 +414,7 @@ def summary_fallback_recent_text(limit: int) -> str:
 
 def summary_insufficient_data_text() -> str:
     return "Недостаточно сообщений для осмысленного саммари."
+
+
+def summary_menu_text() -> str:
+    return "Выберите период или количество сообщений для саммари:"

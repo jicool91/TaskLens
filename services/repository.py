@@ -35,6 +35,9 @@ class Repository:
     def get_recent_group_messages(self, chat_id: int, limit: int = 50):
         return database.get_recent_group_messages(chat_id, limit)
 
+    def get_group_messages_since(self, chat_id: int, since_iso: str, limit: int = 200):
+        return database.get_group_messages_since(chat_id, since_iso, limit)
+
     def update_token_usage(self, prompt_tokens: int, completion_tokens: int, cost: float, is_free: bool = False):
         return database.update_token_usage(prompt_tokens, completion_tokens, cost, is_free)
 
