@@ -11,11 +11,11 @@ class Repository:
     def find_user_by_username(self, username: str):
         return database.find_user_by_username(username)
 
-    def increment_request_count(self, user_id: int, scope: str = "private"):
-        return database.increment_request_count(user_id, scope)
+    def increment_request_count(self, user_id: int, scope: str = "private", effective_limit: int | None = None):
+        return database.increment_request_count(user_id, scope, effective_limit)
 
-    def update_user_subscription(self, user_id: int, status: str, duration_days: int | None = None):
-        return database.update_user_subscription(user_id, status, duration_days)
+    def update_user_subscription(self, user_id: int, status: str, duration_days: int | None = None, plan_code: str | None = None):
+        return database.update_user_subscription(user_id, status, duration_days, plan_code)
 
     def apply_daily_bonus(self, user_id: int, bonus_requests: int) -> bool:
         return database.apply_daily_bonus(user_id, bonus_requests)
@@ -28,3 +28,27 @@ class Repository:
 
     def update_token_usage(self, prompt_tokens: int, completion_tokens: int, cost: float, is_free: bool = False):
         return database.update_token_usage(prompt_tokens, completion_tokens, cost, is_free)
+
+    def update_request_stats(self, is_free: bool, provider: str | None = None):
+        return database.update_request_stats(is_free, provider)
+
+    def add_extra_requests(self, user_id: int, amount: int):
+        return database.add_extra_requests(user_id, amount)
+
+    def decrement_extra_requests(self, user_id: int, amount: int = 1):
+        return database.decrement_extra_requests(user_id, amount)
+
+    def get_extra_requests(self, user_id: int) -> int:
+        return database.get_extra_requests(user_id)
+
+    def get_group_subscription(self, chat_id: int):
+        return database.get_group_subscription(chat_id)
+
+    def update_group_subscription(self, chat_id: int, status: str, duration_days: int | None = None, plan_code: str | None = None):
+        return database.update_group_subscription(chat_id, status, duration_days, plan_code)
+
+    def increment_group_request_count(self, chat_id: int):
+        return database.increment_group_request_count(chat_id)
+
+    def get_group_requests_today(self, chat_id: int) -> int:
+        return database.get_group_requests_today(chat_id)

@@ -25,6 +25,7 @@
 - `DB_PATH`
 - `DATABASE_URL` (Postgres)
 - `PG_POOL_MIN`, `PG_POOL_MAX`
+- `STAR_RUB_RATE` (курс Stars к рублю, по умолчанию 2.09)
 
 ## Notes
 - Если `DATABASE_URL` задан, используется Postgres.

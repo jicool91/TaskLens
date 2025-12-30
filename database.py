@@ -88,6 +88,7 @@ def setup_database():
                         username_lower TEXT,
                         first_name TEXT,
                         status TEXT DEFAULT 'free',
+                        plan_code TEXT DEFAULT 'standard',
                         daily_requests INTEGER DEFAULT 0,
                         last_request_date DATE,
                         daily_requests_private INTEGER DEFAULT 0,
@@ -96,18 +97,21 @@ def setup_database():
                         last_request_date_group DATE,
                         bonus_requests INTEGER DEFAULT 0,
                         bonus_date DATE,
+                        extra_requests INTEGER DEFAULT 0,
                         subscribed_until DATE,
                         created_at TIMESTAMP DEFAULT NOW()
                     );
                     """
                 )
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS username_lower TEXT;")
+                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_code TEXT DEFAULT 'standard';")
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_requests INTEGER DEFAULT 0;")
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_date DATE;")
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_requests_private INTEGER DEFAULT 0;")
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_request_date_private DATE;")
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_requests_group INTEGER DEFAULT 0;")
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_request_date_group DATE;")
+                c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS extra_requests INTEGER DEFAULT 0;")
                 c.execute("UPDATE users SET username_lower = lower(username) WHERE username_lower IS NULL AND username IS NOT NULL;")
                 c.execute(
                     """
@@ -129,7 +133,12 @@ def setup_database():
                         paid_completion_tokens INTEGER DEFAULT 0,
                         paid_cost DOUBLE PRECISION DEFAULT 0.0,
                         free_prompt_tokens INTEGER DEFAULT 0,
-                        free_completion_tokens INTEGER DEFAULT 0
+                        free_completion_tokens INTEGER DEFAULT 0,
+                        total_requests INTEGER DEFAULT 0,
+                        paid_requests INTEGER DEFAULT 0,
+                        free_requests INTEGER DEFAULT 0,
+                        provider_openrouter_requests INTEGER DEFAULT 0,
+                        provider_gemini_requests INTEGER DEFAULT 0
                     );
                     """
                 )
@@ -138,6 +147,11 @@ def setup_database():
                 c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS paid_cost DOUBLE PRECISION DEFAULT 0.0;")
                 c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS free_prompt_tokens INTEGER DEFAULT 0;")
                 c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS free_completion_tokens INTEGER DEFAULT 0;")
+                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS total_requests INTEGER DEFAULT 0;")
+                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS paid_requests INTEGER DEFAULT 0;")
+                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS free_requests INTEGER DEFAULT 0;")
+                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS provider_openrouter_requests INTEGER DEFAULT 0;")
+                c.execute("ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS provider_gemini_requests INTEGER DEFAULT 0;")
                 c.execute(
                     """
                     UPDATE daily_stats
@@ -157,6 +171,19 @@ def setup_database():
                         message_text TEXT,
                         timestamp TEXT,
                         PRIMARY KEY (chat_id, message_id)
+                    );
+                    """
+                )
+                c.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS group_subscriptions (
+                        chat_id BIGINT PRIMARY KEY,
+                        status TEXT DEFAULT 'free',
+                        plan_code TEXT DEFAULT 'group_standard',
+                        daily_requests INTEGER DEFAULT 0,
+                        last_request_date DATE,
+                        subscribed_until DATE,
+                        created_at TIMESTAMP DEFAULT NOW()
                     );
                     """
                 )
@@ -194,6 +221,7 @@ def setup_database():
                     username_lower TEXT,
                     first_name TEXT,
                     status TEXT DEFAULT 'free',
+                    plan_code TEXT DEFAULT 'standard',
                     daily_requests INTEGER DEFAULT 0,
                     last_request_date TEXT,
                     daily_requests_private INTEGER DEFAULT 0,
@@ -202,6 +230,7 @@ def setup_database():
                     last_request_date_group TEXT,
                     bonus_requests INTEGER DEFAULT 0,
                     bonus_date TEXT,
+                    extra_requests INTEGER DEFAULT 0,
                     subscribed_until TEXT,
                     created_at TEXT DEFAULT (datetime('now', 'localtime'))
                 );
@@ -211,6 +240,8 @@ def setup_database():
             columns = {row[1] for row in c.fetchall()}
             if "username_lower" not in columns:
                 c.execute("ALTER TABLE users ADD COLUMN username_lower TEXT;")
+            if "plan_code" not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN plan_code TEXT DEFAULT 'standard';")
             if "bonus_requests" not in columns:
                 c.execute("ALTER TABLE users ADD COLUMN bonus_requests INTEGER DEFAULT 0;")
             if "bonus_date" not in columns:
@@ -223,6 +254,8 @@ def setup_database():
                 c.execute("ALTER TABLE users ADD COLUMN daily_requests_group INTEGER DEFAULT 0;")
             if "last_request_date_group" not in columns:
                 c.execute("ALTER TABLE users ADD COLUMN last_request_date_group TEXT;")
+            if "extra_requests" not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN extra_requests INTEGER DEFAULT 0;")
             c.execute("UPDATE users SET username_lower = lower(username) WHERE username_lower IS NULL AND username IS NOT NULL;")
             c.execute(
                 """
@@ -243,7 +276,12 @@ def setup_database():
                     paid_completion_tokens INTEGER DEFAULT 0,
                     paid_cost REAL DEFAULT 0.0,
                     free_prompt_tokens INTEGER DEFAULT 0,
-                    free_completion_tokens INTEGER DEFAULT 0
+                    free_completion_tokens INTEGER DEFAULT 0,
+                    total_requests INTEGER DEFAULT 0,
+                    paid_requests INTEGER DEFAULT 0,
+                    free_requests INTEGER DEFAULT 0,
+                    provider_openrouter_requests INTEGER DEFAULT 0,
+                    provider_gemini_requests INTEGER DEFAULT 0
                 );
                 """
             )
@@ -259,6 +297,16 @@ def setup_database():
                 c.execute("ALTER TABLE daily_stats ADD COLUMN free_prompt_tokens INTEGER DEFAULT 0;")
             if "free_completion_tokens" not in stats_columns:
                 c.execute("ALTER TABLE daily_stats ADD COLUMN free_completion_tokens INTEGER DEFAULT 0;")
+            if "total_requests" not in stats_columns:
+                c.execute("ALTER TABLE daily_stats ADD COLUMN total_requests INTEGER DEFAULT 0;")
+            if "paid_requests" not in stats_columns:
+                c.execute("ALTER TABLE daily_stats ADD COLUMN paid_requests INTEGER DEFAULT 0;")
+            if "free_requests" not in stats_columns:
+                c.execute("ALTER TABLE daily_stats ADD COLUMN free_requests INTEGER DEFAULT 0;")
+            if "provider_openrouter_requests" not in stats_columns:
+                c.execute("ALTER TABLE daily_stats ADD COLUMN provider_openrouter_requests INTEGER DEFAULT 0;")
+            if "provider_gemini_requests" not in stats_columns:
+                c.execute("ALTER TABLE daily_stats ADD COLUMN provider_gemini_requests INTEGER DEFAULT 0;")
             c.execute(
                 """
                 UPDATE daily_stats
@@ -278,6 +326,19 @@ def setup_database():
                     message_text TEXT,
                     timestamp TEXT,
                     PRIMARY KEY (chat_id, message_id)
+                );
+                """
+            )
+            c.execute(
+                """
+                CREATE TABLE IF NOT EXISTS group_subscriptions (
+                    chat_id INTEGER PRIMARY KEY,
+                    status TEXT DEFAULT 'free',
+                    plan_code TEXT DEFAULT 'group_standard',
+                    daily_requests INTEGER DEFAULT 0,
+                    last_request_date TEXT,
+                    subscribed_until TEXT,
+                    created_at TEXT DEFAULT (datetime('now', 'localtime'))
                 );
                 """
             )
@@ -755,7 +816,7 @@ def find_user_by_username(username: str):
         close_connection(conn)
 
 
-def increment_request_count(user_id: int, scope: str = "private"):
+def increment_request_count(user_id: int, scope: str = "private", effective_limit: int | None = None):
     conn = create_connection()
     if not conn:
         return
@@ -766,11 +827,15 @@ def increment_request_count(user_id: int, scope: str = "private"):
         count_col = f"daily_requests_{scope_key}"
         if USE_POSTGRES:
             with conn.cursor() as c:
-                c.execute(f"SELECT {last_col}, {count_col} FROM users WHERE user_id = %s", (user_id,))
+                c.execute(
+                    f"SELECT {last_col}, {count_col}, extra_requests FROM users WHERE user_id = %s",
+                    (user_id,),
+                )
                 row = c.fetchone()
                 if row:
-                    last_request_date, _ = row
-                    if last_request_date != today:
+                    last_request_date, current_count, extra_requests = row
+                    same_day = last_request_date == today
+                    if not same_day:
                         if scope_key == "private":
                             c.execute(
                                 f"UPDATE users SET {count_col} = 1, {last_col} = %s, daily_requests = 1, last_request_date = %s WHERE user_id = %s",
@@ -792,15 +857,21 @@ def increment_request_count(user_id: int, scope: str = "private"):
                                 f"UPDATE users SET {count_col} = {count_col} + 1 WHERE user_id = %s",
                                 (user_id,),
                             )
+                    if same_day and effective_limit is not None and current_count >= effective_limit and extra_requests and extra_requests > 0:
+                        c.execute(
+                            "UPDATE users SET extra_requests = GREATEST(extra_requests - 1, 0) WHERE user_id = %s",
+                            (user_id,),
+                        )
             conn.commit()
         else:
             c = conn.cursor()
             today_str = today.isoformat()
-            c.execute(f"SELECT {last_col}, {count_col} FROM users WHERE user_id = ?", (user_id,))
+            c.execute(f"SELECT {last_col}, {count_col}, extra_requests FROM users WHERE user_id = ?", (user_id,))
             result = c.fetchone()
             if result:
-                last_request_date, _ = result
-                if last_request_date != today_str:
+                last_request_date, current_count, extra_requests = result
+                same_day = last_request_date == today_str
+                if not same_day:
                     if scope_key == "private":
                         c.execute(
                             f"UPDATE users SET {count_col} = 1, {last_col} = ?, daily_requests = 1, last_request_date = ? WHERE user_id = ?",
@@ -822,6 +893,11 @@ def increment_request_count(user_id: int, scope: str = "private"):
                             f"UPDATE users SET {count_col} = {count_col} + 1 WHERE user_id = ?",
                             (user_id,),
                         )
+                if same_day and effective_limit is not None and current_count >= effective_limit and extra_requests and extra_requests > 0:
+                    c.execute(
+                        "UPDATE users SET extra_requests = MAX(extra_requests - 1, 0) WHERE user_id = ?",
+                        (user_id,),
+                    )
                 conn.commit()
     except Exception as e:
         logging.error(f"Error incrementing request count for user {user_id}: {e}")
@@ -829,7 +905,7 @@ def increment_request_count(user_id: int, scope: str = "private"):
         close_connection(conn)
 
 
-def update_user_subscription(user_id: int, status: str, duration_days: int = None):
+def update_user_subscription(user_id: int, status: str, duration_days: int = None, plan_code: str | None = None):
     conn = create_connection()
     if conn is None:
         return
@@ -843,22 +919,336 @@ def update_user_subscription(user_id: int, status: str, duration_days: int = Non
 
         if USE_POSTGRES:
             with conn.cursor() as c:
+                if plan_code:
+                    c.execute(
+                        "UPDATE users SET status = %s, subscribed_until = %s, plan_code = %s WHERE user_id = %s",
+                        (status, subscribed_until, plan_code, user_id),
+                    )
+                else:
+                    c.execute(
+                        "UPDATE users SET status = %s, subscribed_until = %s WHERE user_id = %s",
+                        (status, subscribed_until, user_id),
+                    )
+            conn.commit()
+        else:
+            c = conn.cursor()
+            sub_val = subscribed_until.isoformat() if subscribed_until else None
+            if plan_code:
                 c.execute(
-                    "UPDATE users SET status = %s, subscribed_until = %s WHERE user_id = %s",
-                    (status, subscribed_until, user_id),
+                    "UPDATE users SET status = ?, subscribed_until = ?, plan_code = ? WHERE user_id = ?",
+                    (status, sub_val, plan_code, user_id),
+                )
+            else:
+                c.execute(
+                    "UPDATE users SET status = ?, subscribed_until = ? WHERE user_id = ?",
+                    (status, sub_val, user_id),
+                )
+            conn.commit()
+        logging.info(f"User {user_id} subscription updated to '{status}', expires: {subscribed_until}")
+    except Exception as e:
+        logging.error(f"Error updating subscription for user {user_id}: {e}")
+    finally:
+        close_connection(conn)
+
+
+def add_extra_requests(user_id: int, amount: int):
+    if amount <= 0:
+        return
+    conn = create_connection()
+    if not conn:
+        return
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    "UPDATE users SET extra_requests = extra_requests + %s WHERE user_id = %s",
+                    (amount, user_id),
+                )
+            conn.commit()
+        else:
+            c = conn.cursor()
+            c.execute(
+                "UPDATE users SET extra_requests = extra_requests + ? WHERE user_id = ?",
+                (amount, user_id),
+            )
+            conn.commit()
+    except Exception as e:
+        logging.error(f"Error adding extra requests for user {user_id}: {e}")
+    finally:
+        close_connection(conn)
+
+
+def decrement_extra_requests(user_id: int, amount: int = 1):
+    if amount <= 0:
+        return
+    conn = create_connection()
+    if not conn:
+        return
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    "UPDATE users SET extra_requests = GREATEST(extra_requests - %s, 0) WHERE user_id = %s",
+                    (amount, user_id),
+                )
+            conn.commit()
+        else:
+            c = conn.cursor()
+            c.execute(
+                "UPDATE users SET extra_requests = MAX(extra_requests - ?, 0) WHERE user_id = ?",
+                (amount, user_id),
+            )
+            conn.commit()
+    except Exception as e:
+        logging.error(f"Error decrementing extra requests for user {user_id}: {e}")
+    finally:
+        close_connection(conn)
+
+
+def get_extra_requests(user_id: int) -> int:
+    conn = create_connection()
+    if not conn:
+        return 0
+    try:
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute("SELECT extra_requests FROM users WHERE user_id = %s", (user_id,))
+                row = c.fetchone()
+                return int(row[0]) if row else 0
+        c = conn.cursor()
+        c.execute("SELECT extra_requests FROM users WHERE user_id = ?", (user_id,))
+        row = c.fetchone()
+        return int(row[0]) if row else 0
+    except Exception as e:
+        logging.error(f"Error reading extra requests for user {user_id}: {e}")
+        return 0
+    finally:
+        close_connection(conn)
+
+
+def get_group_subscription(chat_id: int):
+    conn = create_connection()
+    if not conn:
+        return None
+    try:
+        if USE_POSTGRES:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+                c.execute("SELECT * FROM group_subscriptions WHERE chat_id = %s", (chat_id,))
+                return c.fetchone()
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+        c.execute("SELECT * FROM group_subscriptions WHERE chat_id = ?", (chat_id,))
+        return _row_to_dict(c.fetchone())
+    except Exception as e:
+        logging.error(f"Error fetching group subscription for chat {chat_id}: {e}")
+        return None
+    finally:
+        close_connection(conn)
+
+
+def update_group_subscription(chat_id: int, status: str, duration_days: int | None = None, plan_code: str | None = None):
+    conn = create_connection()
+    if not conn:
+        return
+    try:
+        subscribed_until = None
+        if status == "paid" and duration_days is not None:
+            expiry_date = datetime.now() + timedelta(days=duration_days)
+            subscribed_until = expiry_date.date()
+        elif status == "free":
+            subscribed_until = None
+
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    """
+                    INSERT INTO group_subscriptions (chat_id, status, plan_code, subscribed_until)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (chat_id) DO UPDATE SET
+                        status = EXCLUDED.status,
+                        plan_code = EXCLUDED.plan_code,
+                        subscribed_until = EXCLUDED.subscribed_until
+                    """,
+                    (chat_id, status, plan_code or "group_standard", subscribed_until),
                 )
             conn.commit()
         else:
             c = conn.cursor()
             sub_val = subscribed_until.isoformat() if subscribed_until else None
             c.execute(
-                "UPDATE users SET status = ?, subscribed_until = ? WHERE user_id = ?",
-                (status, sub_val, user_id),
+                """
+                INSERT INTO group_subscriptions (chat_id, status, plan_code, subscribed_until)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(chat_id) DO UPDATE SET
+                    status = excluded.status,
+                    plan_code = excluded.plan_code,
+                    subscribed_until = excluded.subscribed_until
+                """,
+                (chat_id, status, plan_code or "group_standard", sub_val),
             )
             conn.commit()
-        logging.info(f"User {user_id} subscription updated to '{status}', expires: {subscribed_until}")
     except Exception as e:
-        logging.error(f"Error updating subscription for user {user_id}: {e}")
+        logging.error(f"Error updating group subscription for chat {chat_id}: {e}")
+    finally:
+        close_connection(conn)
+
+
+def get_group_requests_today(chat_id: int) -> int:
+    conn = create_connection()
+    if not conn:
+        return 0
+    try:
+        today = datetime.now().date()
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    "SELECT last_request_date, daily_requests FROM group_subscriptions WHERE chat_id = %s",
+                    (chat_id,),
+                )
+                row = c.fetchone()
+                if not row:
+                    return 0
+                last_request_date, daily_requests = row
+                return int(daily_requests or 0) if last_request_date == today else 0
+        c = conn.cursor()
+        today_str = today.isoformat()
+        c.execute(
+            "SELECT last_request_date, daily_requests FROM group_subscriptions WHERE chat_id = ?",
+            (chat_id,),
+        )
+        row = c.fetchone()
+        if not row:
+            return 0
+        last_request_date, daily_requests = row
+        return int(daily_requests or 0) if last_request_date == today_str else 0
+    except Exception as e:
+        logging.error(f"Error getting group requests today for chat {chat_id}: {e}")
+        return 0
+    finally:
+        close_connection(conn)
+
+
+def increment_group_request_count(chat_id: int):
+    conn = create_connection()
+    if not conn:
+        return
+    try:
+        today = datetime.now().date()
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    "SELECT last_request_date, daily_requests FROM group_subscriptions WHERE chat_id = %s",
+                    (chat_id,),
+                )
+                row = c.fetchone()
+                if not row:
+                    return
+                last_request_date, daily_requests = row
+                if last_request_date != today:
+                    c.execute(
+                        "UPDATE group_subscriptions SET daily_requests = 1, last_request_date = %s WHERE chat_id = %s",
+                        (today, chat_id),
+                    )
+                else:
+                    c.execute(
+                        "UPDATE group_subscriptions SET daily_requests = daily_requests + 1 WHERE chat_id = %s",
+                        (chat_id,),
+                    )
+            conn.commit()
+        else:
+            c = conn.cursor()
+            today_str = today.isoformat()
+            c.execute(
+                "SELECT last_request_date, daily_requests FROM group_subscriptions WHERE chat_id = ?",
+                (chat_id,),
+            )
+            row = c.fetchone()
+            if not row:
+                return
+            last_request_date, daily_requests = row
+            if last_request_date != today_str:
+                c.execute(
+                    "UPDATE group_subscriptions SET daily_requests = 1, last_request_date = ? WHERE chat_id = ?",
+                    (today_str, chat_id),
+                )
+            else:
+                c.execute(
+                    "UPDATE group_subscriptions SET daily_requests = daily_requests + 1 WHERE chat_id = ?",
+                    (chat_id,),
+                )
+            conn.commit()
+    except Exception as e:
+        logging.error(f"Error incrementing group requests for chat {chat_id}: {e}")
+    finally:
+        close_connection(conn)
+
+
+def update_request_stats(is_free: bool, provider: str | None = None):
+    conn = create_connection()
+    if not conn:
+        return
+    try:
+        today = datetime.now().date()
+        paid_request = 0 if is_free else 1
+        free_request = 1 if is_free else 0
+        provider_openrouter = 1 if provider == "openrouter" else 0
+        provider_gemini = 1 if provider == "gemini" else 0
+        if USE_POSTGRES:
+            with conn.cursor() as c:
+                c.execute(
+                    """
+                    INSERT INTO daily_stats (
+                        date,
+                        total_requests,
+                        paid_requests,
+                        free_requests,
+                        provider_openrouter_requests,
+                        provider_gemini_requests
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (date)
+                    DO UPDATE SET
+                        total_requests = daily_stats.total_requests + EXCLUDED.total_requests,
+                        paid_requests = daily_stats.paid_requests + EXCLUDED.paid_requests,
+                        free_requests = daily_stats.free_requests + EXCLUDED.free_requests,
+                        provider_openrouter_requests = daily_stats.provider_openrouter_requests + EXCLUDED.provider_openrouter_requests,
+                        provider_gemini_requests = daily_stats.provider_gemini_requests + EXCLUDED.provider_gemini_requests;
+                    """,
+                    (
+                        today,
+                        1,
+                        paid_request,
+                        free_request,
+                        provider_openrouter,
+                        provider_gemini,
+                    ),
+                )
+            conn.commit()
+        else:
+            c = conn.cursor()
+            today_str = today.isoformat()
+            c.execute("INSERT OR IGNORE INTO daily_stats (date) VALUES (?)", (today_str,))
+            c.execute(
+                """
+                UPDATE daily_stats
+                SET total_requests = total_requests + 1,
+                    paid_requests = paid_requests + ?,
+                    free_requests = free_requests + ?,
+                    provider_openrouter_requests = provider_openrouter_requests + ?,
+                    provider_gemini_requests = provider_gemini_requests + ?
+                WHERE date = ?
+                """,
+                (
+                    paid_request,
+                    free_request,
+                    provider_openrouter,
+                    provider_gemini,
+                    today_str,
+                ),
+            )
+            conn.commit()
+    except Exception as e:
+        logging.error(f"Error updating request stats: {e}")
     finally:
         close_connection(conn)
 

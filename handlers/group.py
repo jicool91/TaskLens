@@ -11,9 +11,14 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
         if message.chat.type in ["group", "supergroup"] and message.reply_to_message and message.reply_to_message.text:
             original_message = message.reply_to_message
             user = message.from_user
-            user_data = repo.get_user(user.id)
-            status = user_data["status"] if user_data else "free"
-            selected_ai_service = get_ai_service(status)
+            allowance = limits_service.check_allowance(user.id, message.chat.type, chat_id=original_message.chat.id)
+            group_plan_active = allowance.get("group_plan_active", False)
+            if group_plan_active:
+                selected_ai_service = get_ai_service("paid")
+            else:
+                user_data = repo.get_user(user.id)
+                status = user_data["status"] if user_data else "free"
+                selected_ai_service = get_ai_service(status)
 
             context_messages = repo.get_contextual_messages(
                 chat_id=original_message.chat.id,
@@ -38,7 +43,7 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
 
             repo.add_or_update_user(user.id, user.username, user.first_name)
 
-            if not limits_service.is_allowed(user.id, message.chat.type):
+            if not allowance["allowed"]:
                 logging.warning("Limit reached user_id=%s chat_type=%s", user.id, message.chat.type)
                 from utils.keyboards import build_subscribe_keyboard
                 import config
@@ -47,8 +52,7 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
                     reply_markup=build_subscribe_keyboard(config.BONUS_REQUESTS),
                 )
                 return
-
-            await generate_and_send_reply(
+            ok = await generate_and_send_reply(
                 bot=bot,
                 ai_service=selected_ai_service,
                 context_service=context_service,
@@ -60,9 +64,13 @@ def register_group_handlers(dp, bot, ai_service, context_service, limits_service
                 context_label="group",
                 command_label="/ask",
                 update_context=False,
-                increment_count=True,
+                increment_count=not group_plan_active,
+                effective_limit=allowance["limit"],
+                consume_extra=allowance.get("consume_extra", False),
                 placeholder_text=group_ask_placeholder_text(),
             )
+            if ok and group_plan_active:
+                repo.increment_group_request_count(original_message.chat.id)
 
         elif message.chat.type in ["group", "supergroup"]:
             await message.reply(ask_command_question)

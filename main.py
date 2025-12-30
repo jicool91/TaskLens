@@ -121,7 +121,12 @@ context_store = ContextStore(
     redis_url=config.REDIS_URL
 )
 context_service = ContextService(context_store)
-limits_service = LimitsService(config.FREE_TIER_LIMIT, config.PAID_TIER_LIMIT)
+limits_service = LimitsService(
+    config.FREE_TIER_LIMIT,
+    config.PAID_TIER_LIMIT,
+    config.PRO_TIER_LIMIT,
+    config.GROUP_TIER_LIMIT,
+)
 
 # --- Bot commands setup (for the menu) ---
 async def set_user_menus(bot: Bot):

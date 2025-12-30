@@ -24,6 +24,7 @@ from utils.messages import (
     status_free_text,
     status_paid_text,
     bonus_line_text,
+    extra_requests_line_text,
     translate_placeholder_text,
     reply_placeholder_text,
 )
@@ -73,7 +74,7 @@ def register_user_handlers(
         if user_data:
             today = datetime.now().date()
             requests_today = limits_service.get_requests_today(user_data, "private")
-            limit = limits_service.get_limit_for_status(user_data["status"])
+            limit = limits_service.get_limit_for_status(user_data["status"], user_data.get("plan_code"))
             effective_limit = limits_service.get_effective_limit(user_data, "private")
             bonus_today = effective_limit - limit
             status_message = status_free_text(requests_today, effective_limit)
@@ -92,6 +93,9 @@ def register_user_handlers(
                     status_message = subscription_expired_text()
             if bonus_today > 0:
                 status_message += bonus_line_text(bonus_today)
+            extra_requests = int(user_data.get("extra_requests") or 0)
+            if extra_requests > 0:
+                status_message += extra_requests_line_text(extra_requests)
             await message.answer(status_message)
 
     @dp.message(Command("translate"))
@@ -189,7 +193,8 @@ def register_user_handlers(
         repo.add_or_update_user(user.id, user.username, user.first_name)
         selected_ai_service = _resolve_ai_service(user)
 
-        if not limits_service.is_allowed(user.id, message.chat.type):
+        allowance = limits_service.check_allowance(user.id, message.chat.type)
+        if not allowance["allowed"]:
             logging.warning("Limit reached user_id=%s chat_type=%s", user.id, message.chat.type)
             from utils.keyboards import build_subscribe_keyboard
             await message.reply(
@@ -212,6 +217,8 @@ def register_user_handlers(
             command_label="message",
             update_context=True,
             increment_count=True,
+            effective_limit=allowance["limit"],
+            consume_extra=allowance["consume_extra"],
             placeholder_text=reply_placeholder_text(),
         )
 

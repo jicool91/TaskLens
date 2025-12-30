@@ -30,6 +30,8 @@ async def generate_and_send_reply(
     command_label: str,
     update_context: bool,
     increment_count: bool,
+    effective_limit: int | None = None,
+    consume_extra: bool = False,
     placeholder_text: str,
 ):
     if not ai_service.is_ready():
@@ -96,6 +98,10 @@ async def generate_and_send_reply(
                     provider = ai_service.get_last_provider()
                 if not provider and hasattr(ai_service, "provider_name"):
                     provider = ai_service.provider_name
+                if provider == "free":
+                    provider = "openrouter"
+                elif provider == "paid":
+                    provider = "gemini"
 
                 prompt_tokens, completion_tokens, cost = ai_service.compute_usage(usage)
                 model_name = None
@@ -108,6 +114,7 @@ async def generate_and_send_reply(
                 if not is_free and provider == "openrouter" and model_name and model_name.endswith(":free"):
                     is_free = True
                 repo.update_token_usage(prompt_tokens, completion_tokens, cost, is_free=is_free)
+                repo.update_request_stats(is_free=is_free, provider=provider)
                 elapsed_ms = int((time.monotonic() - start_time) * 1000)
                 log_ai_success({
                     "event": "ai_response_ok",
@@ -133,7 +140,7 @@ async def generate_and_send_reply(
 
             if increment_count:
                 scope = context_label or reply_message.chat.type
-                repo.increment_request_count(user_id, scope)
+                repo.increment_request_count(user_id, scope, effective_limit=effective_limit)
 
         return True
 

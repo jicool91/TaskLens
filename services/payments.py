@@ -10,13 +10,31 @@ class PaymentService:
         self._bot = bot
         self._cryptopay = cryptopay
 
-    async def create_stars_invoice_link(self, duration_days: int, amount: int, user_id: int) -> str:
-        payload = f"stars_{duration_days}_{user_id}"
-        prices = [LabeledPrice(label=f"Подписка на {duration_days} дней", amount=amount)]
+    async def create_stars_invoice_link(
+        self,
+        *,
+        duration_days: int | None,
+        amount: int,
+        target_id: int,
+        target_type: str,
+        plan_code: str | None = None,
+        extra_requests: int | None = None,
+    ) -> str:
+        if target_type == "topup":
+            payload = f"stars:topup:{target_id}:{extra_requests}"
+            title = "Пакет запросов"
+            description = f"Разовый пакет на {extra_requests} запросов."
+            label = f"Пакет {extra_requests} запросов"
+        else:
+            payload = f"stars:{target_type}:{target_id}:{duration_days}:{plan_code or 'standard'}"
+            title = "Премиум подписка"
+            description = f"Оплата подписки на {duration_days} дней."
+            label = f"Подписка на {duration_days} дней"
 
+        prices = [LabeledPrice(label=label, amount=amount)]
         link = await self._bot.create_invoice_link(
-            title="Премиум подписка",
-            description=f"Оплата подписки на {duration_days} дней за {amount} Telegram звезд.",
+            title=title,
+            description=description,
             payload=payload,
             provider_token="",
             currency="XTR",
@@ -25,11 +43,31 @@ class PaymentService:
         return link
 
     def parse_stars_payload(self, payload: str):
-        _, duration_days_str, user_id_str = payload.split("_")
-        return int(duration_days_str), int(user_id_str)
+        if payload.startswith("stars:"):
+            parts = payload.split(":")
+            if len(parts) >= 3 and parts[1] == "topup":
+                return {"type": "topup", "user_id": int(parts[2]), "extra_requests": int(parts[3])}
+            if len(parts) >= 5:
+                return {
+                    "type": parts[1],
+                    "target_id": int(parts[2]),
+                    "duration_days": int(parts[3]),
+                    "plan_code": parts[4],
+                }
+        # Backward compatibility: stars_<duration>_<user_id>
+        if payload.startswith("stars_"):
+            _, duration_days_str, user_id_str = payload.split("_")
+            return {"type": "user", "target_id": int(user_id_str), "duration_days": int(duration_days_str), "plan_code": "standard"}
+        raise ValueError("Invalid stars payload")
 
-    def apply_subscription(self, user_id: int, duration_days: int):
-        database.update_user_subscription(user_id, "paid", duration_days)
+    def apply_user_subscription(self, user_id: int, duration_days: int, plan_code: str):
+        database.update_user_subscription(user_id, "paid", duration_days, plan_code=plan_code)
+
+    def apply_group_subscription(self, chat_id: int, duration_days: int, plan_code: str):
+        database.update_group_subscription(chat_id, "paid", duration_days, plan_code=plan_code)
+
+    def apply_topup(self, user_id: int, extra_requests: int):
+        database.add_extra_requests(user_id, extra_requests)
 
     def is_processed(self, provider: str, payment_id: str) -> bool:
         return database.is_payment_processed(provider, payment_id)
@@ -45,7 +83,7 @@ class PaymentService:
         return database.get_payment_status(provider, payment_id)
 
     async def create_crypto_invoice(self, duration_days: int, amount: str, currency: str, user_id: int):
-        payload = f"{user_id}:{duration_days}"
+        payload = f"user:{user_id}:{duration_days}:standard"
         invoice = await self._cryptopay.create_invoice(
             asset=currency,
             amount=float(amount),

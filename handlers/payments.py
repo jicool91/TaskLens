@@ -4,16 +4,18 @@ from aiogram import types
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from utils.keyboards import build_subscribe_keyboard
 from utils.messages import (
     payment_choose_method_text,
     payment_delete_failed_text,
     payment_yookassa_choose_text,
     payment_yookassa_stub_text,
     payment_crypto_choose_text,
-    payment_stars_choose_text,
+    payment_personal_choose_text,
+    payment_group_choose_text,
+    payment_topup_choose_text,
     payment_invalid_selection_text,
     payment_stars_invoice_text,
+    payment_topup_invoice_text,
     payment_invoice_failed_text,
     payment_already_processed_text,
     payment_stars_success_text,
@@ -24,7 +26,10 @@ from utils.messages import (
     payment_status_updated_text,
     payment_not_found_text,
     btn_yookassa_text,
-    btn_stars_text,
+    btn_personal_text,
+    btn_group_text,
+    btn_topup_text,
+    btn_crypto_text,
     btn_cancel_text,
     btn_back_text,
     btn_pay_text,
@@ -32,16 +37,26 @@ from utils.messages import (
     plan_yookassa_week_text,
     plan_yookassa_month_text,
     plan_crypto_month_text,
-    plan_stars_week_text,
-    plan_stars_month_text,
+    plan_personal_week_text,
+    plan_personal_month_text,
+    plan_personal_quarter_text,
+    plan_personal_pro_month_text,
+    plan_personal_pro_quarter_text,
+    plan_group_month_text,
+    plan_group_quarter_text,
+    plan_topup_50_text,
+    plan_topup_150_text,
 )
 
 
 def register_payment_handlers(dp, bot, payment_service, repo):
     def _subscribe_menu():
         return InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=btn_personal_text(), callback_data="payment_personal")],
+            [InlineKeyboardButton(text=btn_group_text(), callback_data="payment_group")],
+            [InlineKeyboardButton(text=btn_topup_text(), callback_data="payment_topup")],
+            [InlineKeyboardButton(text=btn_crypto_text(), callback_data="crypto_subscribe")],
             [InlineKeyboardButton(text=btn_yookassa_text(), callback_data="payment_yookassa")],
-            [InlineKeyboardButton(text=btn_stars_text(), callback_data="payment_stars")],
             [InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")],
         ])
 
@@ -90,39 +105,90 @@ def register_payment_handlers(dp, bot, payment_service, repo):
         ])
         await callback_query.message.edit_text(payment_crypto_choose_text(), reply_markup=keyboard)
 
-    @dp.callback_query(lambda c: c.data == "payment_stars")
-    async def show_stars_options(callback_query: types.CallbackQuery):
+    @dp.callback_query(lambda c: c.data == "payment_personal")
+    async def show_personal_options(callback_query: types.CallbackQuery):
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=plan_stars_week_text(), callback_data="stars_7_49")],
-            [InlineKeyboardButton(text=plan_stars_month_text(), callback_data="stars_30_199")],
+            [InlineKeyboardButton(text=plan_personal_week_text(), callback_data="stars_personal_standard_7_69")],
+            [InlineKeyboardButton(text=plan_personal_month_text(), callback_data="stars_personal_standard_30_299")],
+            [InlineKeyboardButton(text=plan_personal_quarter_text(), callback_data="stars_personal_standard_90_799")],
+            [InlineKeyboardButton(text=plan_personal_pro_month_text(), callback_data="stars_personal_pro_30_499")],
+            [InlineKeyboardButton(text=plan_personal_pro_quarter_text(), callback_data="stars_personal_pro_90_1299")],
             [InlineKeyboardButton(text=btn_back_text(), callback_data="back_to_subscribe")],
             [InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")],
         ])
-        await callback_query.message.edit_text(payment_stars_choose_text(), reply_markup=keyboard)
+        await callback_query.message.edit_text(payment_personal_choose_text(), reply_markup=keyboard)
+
+    @dp.callback_query(lambda c: c.data == "payment_group")
+    async def show_group_options(callback_query: types.CallbackQuery):
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=plan_group_month_text(), callback_data="stars_group_standard_30_999")],
+            [InlineKeyboardButton(text=plan_group_quarter_text(), callback_data="stars_group_standard_90_2499")],
+            [InlineKeyboardButton(text=btn_back_text(), callback_data="back_to_subscribe")],
+            [InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")],
+        ])
+        await callback_query.message.edit_text(payment_group_choose_text(), reply_markup=keyboard)
+
+    @dp.callback_query(lambda c: c.data == "payment_topup")
+    async def show_topup_options(callback_query: types.CallbackQuery):
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=plan_topup_50_text(), callback_data="stars_topup_50_49")],
+            [InlineKeyboardButton(text=plan_topup_150_text(), callback_data="stars_topup_150_129")],
+            [InlineKeyboardButton(text=btn_back_text(), callback_data="back_to_subscribe")],
+            [InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")],
+        ])
+        await callback_query.message.edit_text(payment_topup_choose_text(), reply_markup=keyboard)
 
     @dp.callback_query(lambda c: c.data.startswith("stars_"))
     async def create_stars_invoice(callback_query: types.CallbackQuery):
         try:
-            _, duration_days_str, amount_str = callback_query.data.split("_")
-            duration_days = int(duration_days_str)
-            amount = int(amount_str)
+            parts = callback_query.data.split("_")
+            if len(parts) < 4:
+                raise ValueError("Invalid stars callback")
+            category = parts[1]
+            if category == "topup":
+                extra_requests = int(parts[2])
+                amount = int(parts[3])
+                link = await payment_service.create_stars_invoice_link(
+                    duration_days=None,
+                    amount=amount,
+                    target_id=callback_query.from_user.id,
+                    target_type="topup",
+                    extra_requests=extra_requests,
+                )
+                invoice_text = payment_topup_invoice_text(extra_requests, amount)
+                back_target = "payment_topup"
+            else:
+                if len(parts) != 5:
+                    raise ValueError("Invalid stars callback")
+                plan_code = parts[2]
+                duration_days = int(parts[3])
+                amount = int(parts[4])
+                if category == "group" and callback_query.message.chat.type == "private":
+                    await callback_query.answer("Групповой тариф можно оформить только в групповом чате.", show_alert=True)
+                    return
+                target_type = "group" if category == "group" else "user"
+                target_id = callback_query.message.chat.id if target_type == "group" else callback_query.from_user.id
+                link = await payment_service.create_stars_invoice_link(
+                    duration_days=duration_days,
+                    amount=amount,
+                    target_id=target_id,
+                    target_type=target_type,
+                    plan_code=plan_code,
+                )
+                invoice_text = payment_stars_invoice_text(duration_days, amount)
+                back_target = "payment_group" if category == "group" else "payment_personal"
         except (ValueError, IndexError):
             await callback_query.answer(payment_invalid_selection_text(), show_alert=True)
             return
 
         try:
-            link = await payment_service.create_stars_invoice_link(
-                duration_days=duration_days,
-                amount=amount,
-                user_id=callback_query.from_user.id,
-            )
             keyboard = InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text=btn_pay_text(), url=link)],
-                [InlineKeyboardButton(text=btn_back_text(), callback_data="payment_stars")],
+                [InlineKeyboardButton(text=btn_back_text(), callback_data=back_target)],
                 [InlineKeyboardButton(text=btn_cancel_text(), callback_data="delete_message")],
             ])
             await callback_query.message.edit_text(
-                payment_stars_invoice_text(duration_days, amount),
+                invoice_text,
                 reply_markup=keyboard,
             )
             await callback_query.answer()
@@ -145,14 +211,33 @@ def register_payment_handlers(dp, bot, payment_service, repo):
                     await bot.send_message(chat_id=message.chat.id, text=payment_already_processed_text())
                     return
 
-                duration_days, user_id = payment_service.parse_stars_payload(payment_info.invoice_payload)
-                payment_service.apply_subscription(user_id, duration_days)
+                payload = payment_service.parse_stars_payload(payment_info.invoice_payload)
+                if payload["type"] == "topup":
+                    payment_service.apply_topup(payload["user_id"], payload["extra_requests"])
+                elif payload["type"] == "group":
+                    payment_service.apply_group_subscription(
+                        payload["target_id"],
+                        payload["duration_days"],
+                        payload["plan_code"],
+                    )
+                else:
+                    payment_service.apply_user_subscription(
+                        payload["target_id"],
+                        payload["duration_days"],
+                        payload["plan_code"],
+                    )
                 payment_service.mark_processed("stars", payment_id)
 
-                await bot.send_message(
-                    chat_id=user_id,
-                    text=payment_stars_success_text(duration_days),
-                )
+                if payload["type"] == "topup":
+                    await bot.send_message(
+                        chat_id=payload["user_id"],
+                        text=f"✅ Пакет {payload['extra_requests']} запросов активирован.",
+                    )
+                else:
+                    await bot.send_message(
+                        chat_id=payload.get("target_id", message.chat.id),
+                        text=payment_stars_success_text(payload["duration_days"]),
+                    )
             except (ValueError, IndexError) as e:
                 logging.error(f"Error processing successful stars payment with payload: {payment_info.invoice_payload} - {e}")
                 await bot.send_message(
@@ -204,8 +289,15 @@ def register_payment_handlers(dp, bot, payment_service, repo):
                 return
 
             payload = invoice.payload
-            user_id, duration_days = map(int, payload.split(":"))
-            payment_service.apply_subscription(user_id, duration_days)
+            parts = payload.split(":")
+            if len(parts) == 4 and parts[0] == "user":
+                user_id = int(parts[1])
+                duration_days = int(parts[2])
+                plan_code = parts[3]
+            else:
+                user_id, duration_days = map(int, payload.split(":"))
+                plan_code = "standard"
+            payment_service.apply_user_subscription(user_id, duration_days, plan_code)
             payment_service.mark_processed("cryptopay", payment_id)
             await callback_query.message.edit_text(payment_crypto_success_text(duration_days))
             user_data = repo.get_user(user_id)

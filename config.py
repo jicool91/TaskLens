@@ -6,7 +6,9 @@ load_dotenv()
 
 # --- Core config ---
 FREE_TIER_LIMIT = 10
-PAID_TIER_LIMIT = 30
+PAID_TIER_LIMIT = 60
+PRO_TIER_LIMIT = 120
+GROUP_TIER_LIMIT = 300
 BONUS_REQUESTS = int(os.getenv("BONUS_REQUESTS", "3"))
 FSM_STATE_TTL_SECONDS = int(os.getenv("FSM_STATE_TTL_SECONDS", "900"))
 MAX_HISTORY_LENGTH = 6
@@ -18,6 +20,10 @@ LLM_PROVIDER = os.getenv("LLM_PROVIDER", "hybrid").lower()
 GEMINI_FLASH_INPUT_PRICE_PER_MIL = 0.30  # USD
 GEMINI_FLASH_OUTPUT_PRICE_PER_MIL = 2.50  # USD
 MODEL_NAME = "models/gemini-2.5-flash"
+
+# --- Pricing ---
+# 100 Stars = 209 RUB (user-provided rate)
+STAR_RUB_RATE = float(os.getenv("STAR_RUB_RATE", "2.09"))
 
 # --- Environment ---
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
