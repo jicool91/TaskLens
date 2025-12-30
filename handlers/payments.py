@@ -216,6 +216,15 @@ def register_payment_handlers(dp, bot, payment_service, repo):
         if not config.YOOKASSA_PROVIDER_TOKEN:
             await callback_query.answer(payment_yookassa_unavailable_text(), show_alert=True)
             return
+        token = config.YOOKASSA_PROVIDER_TOKEN or ""
+        token_mode = "test" if token.startswith("test_") else "live" if token.startswith("live_") else "unknown"
+        logging.info(
+            "YooKassa token check: present=%s mode=%s length=%s bot_id=%s",
+            bool(token),
+            token_mode,
+            len(token),
+            callback_query.bot.id if callback_query.bot else None,
+        )
 
         target_type = "group" if category == "group" else "user"
         target_id = callback_query.message.chat.id if target_type == "group" else callback_query.from_user.id
